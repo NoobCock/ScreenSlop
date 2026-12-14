@@ -15,7 +15,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE774;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblLang" Text="界面语言" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <ComboBox x:Name="CmbLang" Grid.Column="1" Width="156" VerticalAlignment="Center">
@@ -35,7 +36,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblTheme" Text="应用主题" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <ComboBox x:Name="CmbTheme" Grid.Column="1" Width="156" VerticalAlignment="Center">
@@ -55,7 +57,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8AB;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblAnimUi" Text="主面板界面动画" FontSize="14"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
@@ -72,7 +75,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblAnimOverlay" Text="截屏界面动画" FontSize="14"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
@@ -83,14 +87,15 @@
     <Border Style="{StaticResource SettingCard}"
             Tag="截屏完成动画模式 弹出目标位置 预览卡片尺寸 大小 手势 上拉 下拉 左拉 右拉 左键 右键 中键 磁贴 贴纸 贴图 默认查看器 内置编辑器 文件夹 外置程序 截屏时隐藏完成动画预览 排除 ios photo none toast preview card position size gesture pull swipe click sticker pin tile viewer external program editor exclude capture animation">
         <StackPanel>
-            <Grid>
+            <Grid MinHeight="32">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE722;" FontSize="16"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                               Width="18" TextAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                     <TextBlock x:Name="LblShotAnim" Text="截屏完成动画模式" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                 </StackPanel>
                 <ComboBox x:Name="CmbShotAnim" Grid.Column="1" Width="156" VerticalAlignment="Center">
@@ -104,14 +109,14 @@
                 <StackPanel>
                     <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
 
-                    <Grid Margin="30,0,0,10">
+                    <Grid MinHeight="32" Margin="30,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
                         <TextBlock x:Name="LblShotPos" Text="弹出目标位置" FontSize="13.5"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                        <ComboBox x:Name="CmbShotPos" Grid.Column="1" Width="156" VerticalAlignment="Center">
+                        <ComboBox x:Name="CmbShotPos" Grid.Column="1" Width="208" VerticalAlignment="Center">
                             <ComboBoxItem x:Name="ItmPosBL" Content="左下" />
                             <ComboBoxItem x:Name="ItmPosBR" Content="右下" />
                             <ComboBoxItem x:Name="ItmPosTL" Content="左上" />
@@ -121,7 +126,7 @@
                         </ComboBox>
                     </Grid>
 
-                    <Grid Margin="30,0,0,10">
+                    <Grid MinHeight="32" Margin="30,0,0,8">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -129,14 +134,14 @@
                         <TextBlock x:Name="LblShotSize" Text="预览卡片尺寸" FontSize="13.5"
                                    Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                            <Slider x:Name="SldShotSize" Width="136" Minimum="120" Maximum="480"
+                            <Slider x:Name="SldShotSize" Width="117" Minimum="120" Maximum="480"
                                     Ticks="180,240,300,360,420" TickPlacement="BottomRight" VerticalAlignment="Center" />
-                            <TextBox x:Name="TxtShotSize" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
+                            <TextBox x:Name="TxtShotSize" Style="{StaticResource CompactNumBox}" Margin="8,0,5,0" />
                             <TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
 
-                    <Grid Margin="30,0,0,10">
+                    <Grid MinHeight="32" Margin="30,0,0,0">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
@@ -146,12 +151,12 @@
                         <CheckBox x:Name="SwExcludeShotAnim" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
                     </Grid>
 
-                    <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,4,0,10" />
+                    <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
 
                     <TextBlock x:Name="LblGestureHdr" Text="预览卡片手势动作" FontSize="12.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="30,0,0,8" />
 
-                    <StackPanel x:Name="PnlGestureRows" Margin="30,0,0,2" />
+                    <StackPanel x:Name="PnlGestureRows" Margin="30,0,0,0" />
                 </StackPanel>
             </Border>
         </StackPanel>
@@ -166,7 +171,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE75B;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblStartMin" Text="启动时最小化到系统托盘" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwStartMin" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
@@ -182,7 +188,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7E8;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblAutoStart" Text="开机自动启动" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwAutoStart" Grid.Column="1" Style="{StaticResource FluentSwitch}" />

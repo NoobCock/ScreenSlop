@@ -58,16 +58,21 @@ public partial class GeneralPage : SettingsPage
         {
             int idx = i;
 
-            var rowGrid = new Grid { Margin = new Thickness(0, 0, 0, i == 6 ? 2 : 8) };
+            var rowGrid = new Grid
+            {
+                MinHeight = 32,
+                Margin = new Thickness(0, 0, 0, i == 6 ? 0 : 8)
+            };
+            rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(30) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var leftStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             var ico = new GestureIcon(idx)
             {
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(-2, 0, 10, 0)
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center
             };
+            rowGrid.Children.Add(ico);
 
             var lbl = new TextBlock
             {
@@ -75,10 +80,8 @@ public partial class GeneralPage : SettingsPage
                 VerticalAlignment = VerticalAlignment.Center
             };
             lbl.SetResourceReference(TextBlock.ForegroundProperty, "TextFillColorPrimaryBrush");
-
-            leftStack.Children.Add(ico);
-            leftStack.Children.Add(lbl);
-            rowGrid.Children.Add(leftStack);
+            Grid.SetColumn(lbl, 1);
+            rowGrid.Children.Add(lbl);
 
             var cmb = new ComboBox
             {
@@ -92,7 +95,7 @@ public partial class GeneralPage : SettingsPage
                 items[a] = cbi;
                 cmb.Items.Add(cbi);
             }
-            Grid.SetColumn(cmb, 1);
+            Grid.SetColumn(cmb, 2);
             rowGrid.Children.Add(cmb);
 
             // Collapsible per-gesture external executable row

@@ -50,7 +50,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE916;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblDelay" Text="面板触发截屏延迟" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <ComboBox x:Name="CmbDelay" Grid.Column="1" Width="172" VerticalAlignment="Center">
@@ -70,7 +71,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7F4;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblFullScope" Text="全屏截屏覆盖范围" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <ComboBox x:Name="CmbFullScope" Grid.Column="1" Width="172" VerticalAlignment="Center">
@@ -89,7 +91,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xED1A;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblExcludeSelf" Text="使软件界面在截屏中不可见" FontSize="14"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
@@ -106,11 +109,11 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Path Data="M 3.2,1.5 L 3.2,13.4 L 6.3,10.4 L 8.5,14.6 L 10.2,13.7 L 8.0,9.5 L 12.1,9.5 Z"
-                      Width="16" Height="16"
+                      Width="18" Height="16"
                       Stroke="{DynamicResource TextFillColorSecondaryBrush}"
                       StrokeThickness="1.35"
                       StrokeLineJoin="Round"
-                      VerticalAlignment="Center" Margin="0,0,14,0" />
+                      VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblCapCursor" Text="捕获鼠标指针" FontSize="14"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>

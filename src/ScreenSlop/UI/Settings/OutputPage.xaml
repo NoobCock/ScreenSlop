@@ -15,7 +15,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE70F;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblEdit" Text="框选后进入原地标注" FontSize="14"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
@@ -32,7 +33,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8C8;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblAutoCopy" Text="完成或直接输出时复制到剪贴板" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwAutoCopy" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
@@ -48,7 +50,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE74E;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblAutoSave" Text="完成或直接输出时自动保存到默认目录" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwAutoSave" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
@@ -58,14 +61,15 @@
     <Border Style="{StaticResource SettingCard}"
             Tag="输出图片格式 图片压缩质量 无损 png jpg jpeg webp avif bmp format quality lossless compression">
         <StackPanel>
-            <Grid>
+            <Grid MinHeight="32">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xEB9F;" FontSize="16"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                               Width="18" TextAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                     <TextBlock x:Name="LblImgFormat" Text="输出图片格式" FontSize="14"
                                Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
                 </StackPanel>
@@ -111,7 +115,8 @@
         <StackPanel>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,12">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8B7;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblSaveSection" Text="保存目录与命名规则" FontSize="14"
                            Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
@@ -180,7 +185,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE767;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblSfxShutter" Text="截屏触发音效（快门）" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -204,7 +210,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE767;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblSfxDone" Text="截屏完成输出音效" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -228,7 +235,8 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xEA8F;" FontSize="16"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                           Width="18" TextAlignment="Center"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
                 <TextBlock x:Name="LblNotify" Text="快速保存或直接截屏完成后发送通知" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwNotify" Grid.Column="1" Style="{StaticResource FluentSwitch}" />

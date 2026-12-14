@@ -38,7 +38,7 @@ internal sealed class GestureIcon : Canvas
         "C 9.15,8.15 8.45,7.45 8.45,6.6 V 5.4 C 8.45,4.55 9.15,3.85 10,3.85 Z");
 
     private static readonly Geometry GeoCursorArrow = ParseFrozen(
-        "M 6.6,4.5 L 6.6,13.7 L 8.95,11.55 L 10.55,14.9 L 11.95,14.2 L 10.35,10.95 L 13.5,10.95 Z");
+        "M 6.0,3.8 L 6.0,14.2 L 8.75,11.75 L 10.65,15.65 L 12.25,14.85 L 10.35,11.05 L 14.0,11.05 Z");
 
     private readonly int _kind;
     private readonly Path? _btnFillPath;
@@ -101,13 +101,13 @@ internal sealed class GestureIcon : Canvas
             _cursorPath = new Path
             {
                 Data = GeoCursorArrow,
-                StrokeThickness = 1.25,
+                StrokeThickness = 1.2,
                 StrokeLineJoin = PenLineJoin.Round,
                 RenderTransform = _cursorTr,
                 SnapsToDevicePixels = false
             };
-            _cursorPath.SetResourceReference(Shape.StrokeProperty, "TextFillColorPrimaryBrush");
-            _cursorPath.SetResourceReference(Shape.FillProperty, "SubtleFillColorTertiaryBrush");
+            _cursorPath.SetResourceReference(Shape.StrokeProperty, "TextFillColorSecondaryBrush");
+            _cursorPath.SetResourceReference(Shape.FillProperty, "AccentFillColorDefaultBrush");
 
             Children.Add(_cursorPath);
         }
@@ -126,10 +126,10 @@ internal sealed class GestureIcon : Canvas
 
     private static (double Dx, double Dy) PullDelta(int kind) => kind switch
     {
-        3 => (0.0, -3.5), // Up
-        4 => (0.0, 3.5),  // Down
-        5 => (-3.7, 0.0), // Left
-        _ => (3.7, 0.0)   // Right
+        3 => (0.0, -2.6), // Up
+        4 => (0.0, 2.6),  // Down
+        5 => (-2.6, 0.0), // Left
+        _ => (2.6, 0.0)   // Right
     };
 
     private void OnLifecycleChanged(object sender, RoutedEventArgs e)
@@ -198,10 +198,9 @@ internal sealed class GestureIcon : Canvas
         }
         else if (_cursorPath != null && _cursorTr != null)
         {
-            var (dx, dy) = PullDelta(_kind);
             _cursorPath.Opacity = 1.0;
-            _cursorTr.X = dx * 0.45;
-            _cursorTr.Y = dy * 0.45;
+            _cursorTr.X = 0.0;
+            _cursorTr.Y = 0.0;
         }
     }
 
