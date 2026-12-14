@@ -1,0 +1,220 @@
+<local:SettingsPage x:Class="ScreenSlop.GeneralPage"
+                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:ScreenSlop"
+                    Margin="28,22,30,28" MaxWidth="680">
+    <TextBlock x:Name="HdrGeneral" Text="外观与常规" FontSize="22" FontWeight="SemiBold"
+               Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,16" />
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="界面语言 中文 英文 双语 language chinese english locale">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE774;" FontSize="16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <TextBlock x:Name="LblLang" Text="界面语言" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+            <ComboBox x:Name="CmbLang" Grid.Column="1" Width="156" VerticalAlignment="Center">
+                <ComboBoxItem x:Name="ItmLangSys" Content="跟随系统" />
+                <ComboBoxItem Content="简体中文" />
+                <ComboBoxItem Content="English" />
+            </ComboBox>
+        </Grid>
+    </Border>
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="应用主题 深色 浅色 暗黑 夜间 模式 theme dark light mode">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" FontSize="16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <TextBlock x:Name="LblTheme" Text="应用主题" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+            <ComboBox x:Name="CmbTheme" Grid.Column="1" Width="156" VerticalAlignment="Center">
+                <ComboBoxItem x:Name="ItmThemeSys" Content="跟随系统" />
+                <ComboBoxItem x:Name="ItmThemeLight" Content="浅色" />
+                <ComboBoxItem x:Name="ItmThemeDark" Content="深色" />
+            </ComboBox>
+        </Grid>
+    </Border>
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="主面板界面动画 过渡 特效 panel ui animation transition">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8AB;" FontSize="16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <StackPanel>
+                    <TextBlock x:Name="LblAnimUi" Text="主面板界面动画" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="SubAnimUi" Text="包含分页切换、侧栏滑块、导航折叠与开关过渡动画" FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </StackPanel>
+            <CheckBox x:Name="SwAnimUi" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+        </Grid>
+    </Border>
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="截屏界面动画 吸附 工具栏 overlay snap animation">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" FontSize="16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <StackPanel>
+                    <TextBlock x:Name="LblAnimOverlay" Text="截屏界面动画" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+                    <TextBlock x:Name="SubAnimOverlay" Text="包含跨窗口自动吸附过渡与浮动工具栏淡入动画" FontSize="12"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </StackPanel>
+            <CheckBox x:Name="SwAnimOverlay" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+        </Grid>
+    </Border>
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="截屏完成动画模式 弹出目标位置 预览卡片尺寸 大小 点击预览卡片动作 默认查看器 内置编辑器 文件夹 外置编辑器 截屏时隐藏完成动画预览 排除 ios photo none toast preview card position size click viewer external editor exclude capture animation">
+        <StackPanel>
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE722;" FontSize="16"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                    <TextBlock x:Name="LblShotAnim" Text="截屏完成动画模式" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                </StackPanel>
+                <ComboBox x:Name="CmbShotAnim" Grid.Column="1" Width="156" VerticalAlignment="Center">
+                    <ComboBoxItem Content="None" />
+                    <ComboBoxItem Content="iOS" />
+                    <ComboBoxItem Content="Photo" />
+                </ComboBox>
+            </Grid>
+
+            <Border x:Name="PnlShotAnimOpts" Visibility="Collapsed" ClipToBounds="True">
+                <StackPanel>
+                    <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
+
+                    <Grid Margin="30,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LblShotPos" Text="弹出目标位置" FontSize="13.5"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <ComboBox x:Name="CmbShotPos" Grid.Column="1" Width="156" VerticalAlignment="Center">
+                            <ComboBoxItem x:Name="ItmPosBL" Content="左下" />
+                            <ComboBoxItem x:Name="ItmPosBR" Content="右下" />
+                            <ComboBoxItem x:Name="ItmPosTL" Content="左上" />
+                            <ComboBoxItem x:Name="ItmPosTR" Content="右上" />
+                            <ComboBoxItem x:Name="ItmPosBC" Content="底部居中" />
+                            <ComboBoxItem x:Name="ItmPosTC" Content="顶部居中" />
+                        </ComboBox>
+                    </Grid>
+
+                    <Grid Margin="30,0,0,10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LblShotSize" Text="预览卡片尺寸" FontSize="13.5"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Slider x:Name="SldShotSize" Width="136" Minimum="120" Maximum="480"
+                                    Ticks="180,240,300,360,420" TickPlacement="BottomRight" VerticalAlignment="Center" />
+                            <TextBox x:Name="TxtShotSize" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
+                            <TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Grid Margin="30,0,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LblPreviewClick" Text="点击预览卡片动作" FontSize="13.5"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <ComboBox x:Name="CmbPreviewClick" Grid.Column="1" Width="184" VerticalAlignment="Center">
+                            <ComboBoxItem x:Name="ItmClickViewer" Content="使用默认图片查看器" />
+                            <ComboBoxItem x:Name="ItmClickBuiltIn" Content="使用内置编辑器" />
+                            <ComboBoxItem x:Name="ItmClickFolder" Content="在文件夹中显示" />
+                            <ComboBoxItem x:Name="ItmClickExternal" Content="使用外置图片编辑器" />
+                        </ComboBox>
+                    </Grid>
+
+                    <Border x:Name="PnlExtEditor" Visibility="Collapsed" ClipToBounds="True">
+                        <Grid Margin="30,10,0,2">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="116" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="LblExtEditor" Text="外置编辑器程序" FontSize="13"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                            <TextBox x:Name="TxtExtEditor" Grid.Column="1" Height="32" VerticalContentAlignment="Center" Padding="8,0"
+                                     FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" FontSize="12.5" />
+                            <Button x:Name="BtnPickExtEditor" Grid.Column="2" Content="浏览..." Height="32" Margin="6,0,0,0" Padding="12,0" />
+                        </Grid>
+                    </Border>
+
+                    <Grid Margin="30,10,0,2">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="LblExcludeShotAnim" Text="截屏时隐藏完成动画预览" FontSize="13.5"
+                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                        <CheckBox x:Name="SwExcludeShotAnim" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+                    </Grid>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </Border>
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="启动时最小化到系统托盘 后台 tray minimize background">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE75B;" FontSize="16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <TextBlock x:Name="LblStartMin" Text="启动时最小化到系统托盘" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+            <CheckBox x:Name="SwStartMin" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+        </Grid>
+    </Border>
+
+    <Border Style="{StaticResource SettingCard}"
+            Tag="开机自动启动 自启 startup boot autostart launch">
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7E8;" FontSize="16"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
+                <TextBlock x:Name="LblAutoStart" Text="开机自动启动" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+            <CheckBox x:Name="SwAutoStart" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+        </Grid>
+    </Border>
+</local:SettingsPage>

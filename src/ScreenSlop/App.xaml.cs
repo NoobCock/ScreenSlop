@@ -8,6 +8,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -69,6 +70,10 @@ public partial class App : Application, INotifyPropertyChanged
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        // Unlock WPF DoubleAnimation / Storyboard from hardcoded 60Hz cap to real monitor VSync (e.g. 120/165/240/260Hz)
+        Timeline.DesiredFrameRateProperty.OverrideMetadata(
+            typeof(Timeline),
+            new FrameworkPropertyMetadata(Win32.GetMaxDisplayRefreshHz()));
         SmoothScroll.Init();
         Config = Cfg.Load();
         AnimGate.Shared.Enabled = Config.AnimUi;

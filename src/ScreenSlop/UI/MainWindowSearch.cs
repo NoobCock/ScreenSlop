@@ -16,7 +16,7 @@ public partial class MainWindow
     private const double SearchExpandedRailW = 168.0;
     private const double SearchExpandedFloatW = 236.0;
 
-    private sealed record CardSlot(Border Card, Panel HomePanel, int HomeIndex, int PageIdx, string ExtraKeywords);
+    private sealed record CardSlot(Border Card, Panel HomePanel, int HomeIndex, int PageIdx);
 
     private readonly List<CardSlot> _cardSlots = new();
     private readonly List<CardSlot> _lastMatches = new();
@@ -30,67 +30,16 @@ public partial class MainWindow
     private bool _suppressNavCheck;
     private int _searchBarTok;
 
-    private static readonly string[][] CardKeywords =
-    [
-        // Page 0: Capture
-        [
-            "区域截屏 截取全屏 当前窗口 region fullscreen active window capture",
-            "面板触发截屏延迟 倒计时 延时 delay timer countdown",
-            "全屏截屏覆盖范围 多屏 显示器 屏幕 scope monitor display multi",
-            "使软件界面在截屏中不可见 隐藏 自身 排除 hide app ui exclude self invisible capture",
-            "捕获鼠标指针 光标 箭头 鼠标 cursor mouse pointer arrow capture"
-        ],
-        // Page 1: Annotations
-        [
-            "默认标注颜色 色板 调色 color palette swatch default",
-            "默认笔画与图形粗细 线宽 画笔 线条 箭头 框选 stroke thickness width pen line",
-            "默认文字字号 字体 大小 text font size",
-            "默认马赛克模式 像素块 高斯模糊 涂抹模糊 作用方式 笔刷粗细 粒度 模糊度 强度 mosaic pixelate gaussian blur smudge brush strength block"
-        ],
-        // Page 2: Hotkeys
-        [
-            "快捷键 热键 区域 窗口 截屏 hotkey shortcut keybind region window",
-            "快捷键 热键 直接截取全屏 PrtScn PrintScreen hotkey shortcut fullscreen",
-            "快捷键 热键 截取当前活动窗口 Alt hotkey shortcut active window"
-        ],
-        // Page 3: Output & Save
-        [
-            "框选后进入原地标注 直接输出 编辑 annotate edit selection direct",
-            "复制到剪贴板 自动复制 copy clipboard",
-            "自动保存到默认目录 存盘 auto save folder",
-            "输出图片格式 图片压缩质量 无损 png jpg jpeg webp avif bmp format quality lossless compression",
-            "保存目录与命名规则 路径 子文件夹模式 文件名模式 占位符 变量 save folder directory path subfolder filename pattern variable %",
-            "截屏触发音效 快门 声音 音频 shutter sound audio sfx",
-            "截屏完成输出音效 提示音 声音 音频 complete done output sound audio sfx",
-            "发送通知 气泡 弹窗 提示 notification toast notify"
-        ],
-        // Page 4: General
-        [
-            "界面语言 中文 英文 双语 language chinese english locale",
-            "应用主题 深色 浅色 暗黑 夜间 模式 theme dark light mode",
-            "主面板界面动画 过渡 特效 panel ui animation transition",
-            "截屏界面动画 吸附 工具栏 overlay snap animation",
-            "截屏完成动画模式 弹出目标位置 预览卡片尺寸 大小 点击预览卡片动作 默认查看器 内置编辑器 文件夹 外置编辑器 截屏时隐藏完成动画预览 排除 ios photo none toast preview card position size click viewer external editor exclude capture animation",
-            "启动时最小化到系统托盘 后台 tray minimize background",
-            "开机自动启动 自启 startup boot autostart launch"
-        ]
-    ];
-
     private void InitSearch()
     {
         _cardSlots.Clear();
         for (int p = 0; p < _views.Length; p++)
         {
             if (_views[p].Content is not Panel panel) continue;
-            int cardOrd = 0;
             for (int i = 0; i < panel.Children.Count; i++)
             {
-                if (panel.Children[i] is not Border bd) continue;
-                string kw = p < CardKeywords.Length && cardOrd < CardKeywords[p].Length
-                    ? CardKeywords[p][cardOrd]
-                    : "";
-                _cardSlots.Add(new CardSlot(bd, panel, i, p, kw));
-                cardOrd++;
+                if (panel.Children[i] is Border card)
+                    _cardSlots.Add(new CardSlot(card, panel, i, p));
             }
         }
 
@@ -144,15 +93,13 @@ public partial class MainWindow
             SearchBarCard.Width = w;
             return;
         }
-        SearchBarCard.BeginAnimation(
-            WidthProperty,
+        SearchBarCard.BeginAnimation(WidthProperty,
             new DoubleAnimation(w, TimeSpan.FromMilliseconds(280)) { EasingFunction = Md3DecelEase.Shared });
     }
 
     private void OpenSearch()
     {
-        CancelRec();
-        _varFlyout.Hide(animate: false);
+        CancelPageInput();
 
         int tok = ++_searchBarTok;
         bool wasOpen = _searchOpen;
@@ -184,7 +131,8 @@ public partial class MainWindow
             BtnSearch.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(90)) { EasingFunction = decel });
             SearchBarCard.BeginAnimation(OpacityProperty, null);
             SearchBarCard.Opacity = 1.0;
-            SearchBarCard.BeginAnimation(WidthProperty, new DoubleAnimation(fromW, targetW, TimeSpan.FromMilliseconds(300)) { EasingFunction = ease });
+            SearchBarCard.BeginAnimation(WidthProperty,
+                new DoubleAnimation(fromW, targetW, TimeSpan.FromMilliseconds(300)) { EasingFunction = ease });
 
             SearchInputBody.BeginAnimation(OpacityProperty, null);
             SearchInputBody.Opacity = 0.0;
@@ -313,7 +261,7 @@ public partial class MainWindow
 
     private void OnWindowSearchPreviewKeyDown(object sender, KeyEventArgs e)
     {
-        if (_recSlot != 0) return;
+        if (IsRecordingHotkey) return;
 
         if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
         {
@@ -388,8 +336,7 @@ public partial class MainWindow
             return;
         }
 
-        CancelRec();
-        _varFlyout.Hide(animate: false);
+        CancelPageInput();
 
         string[] tokens = q.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         _lastMatches.Clear();
@@ -514,6 +461,7 @@ public partial class MainWindow
         ViewSearch.BeginAnimation(OpacityProperty, null);
         ViewSearch.Opacity = 0.28;
         ViewSearch.RenderTransformOrigin = new Point(0.5, 0.5);
+        Subpx.Begin(ViewSearch);
 
         var sc = new ScaleTransform(0.98, 0.98);
         var tr = new TranslateTransform(0.0, 20.0);
@@ -643,7 +591,7 @@ public partial class MainWindow
     {
         var sb = new StringBuilder(256);
         sb.Append(_navTexts[slot.PageIdx].Text).Append(' ');
-        sb.Append(slot.ExtraKeywords).Append(' ');
+        sb.Append(slot.Card.Tag as string).Append(' ');
         CollectElementText(slot.Card, sb);
         return sb.ToString();
     }

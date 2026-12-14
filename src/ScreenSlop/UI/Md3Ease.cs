@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Media.Animation;
 
 namespace ScreenSlop;
@@ -173,4 +174,34 @@ public sealed class Md3StdDecelEase : EasingFunctionBase
     protected override Freezable CreateInstanceCore() => new Md3StdDecelEase();
 
     protected override double EaseInCore(double t) => Md3EmphasizedEase.EvalStdDecel(t);
+}
+
+internal static class Subpx
+{
+    public static readonly BitmapCache LayerCache = CreateFrozenCache();
+
+    private static BitmapCache CreateFrozenCache()
+    {
+        var bc = new BitmapCache
+        {
+            RenderAtScale = 1.0,
+            SnapsToDevicePixels = false,
+            EnableClearType = false
+        };
+        bc.Freeze();
+        return bc;
+    }
+
+    public static void Begin(FrameworkElement el)
+    {
+        RenderOptions.SetBitmapScalingMode(el, BitmapScalingMode.Linear);
+        el.CacheMode = LayerCache;
+    }
+
+    public static void End(FrameworkElement el)
+    {
+        if (!ReferenceEquals(el.CacheMode, LayerCache)) return;
+        el.ClearValue(UIElement.CacheModeProperty);
+        el.ClearValue(RenderOptions.BitmapScalingModeProperty);
+    }
 }

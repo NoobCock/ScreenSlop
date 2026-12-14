@@ -123,6 +123,7 @@ public static class FluentCombo
         SyncPopup(cmb, true);
 
         var card = cmb.Template?.FindName("PopupCard", cmb) as FrameworkElement;
+        var dropBd = cmb.Template?.FindName("DropDownBorder", cmb) as FrameworkElement;
         var scale = cmb.Template?.FindName("DropScale", cmb) as ScaleTransform;
         var trans = cmb.Template?.FindName("DropTrans", cmb) as TranslateTransform;
         var chevRot = cmb.Template?.FindName("ChevronRot", cmb) as RotateTransform;
@@ -174,12 +175,18 @@ public static class FluentCombo
         }
 
         if (st.Token != tok) return;
+        if (dropBd != null) Subpx.Begin(dropBd);
         card.BeginAnimation(UIElement.OpacityProperty,
             new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(165)) { EasingFunction = ease });
         scale.BeginAnimation(ScaleTransform.ScaleYProperty,
             new DoubleAnimation(1.0, dur) { EasingFunction = ease });
-        trans.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(0.0, dur) { EasingFunction = ease });
+        var openTrans = new DoubleAnimation(0.0, dur) { EasingFunction = ease };
+        openTrans.Completed += (_, _) =>
+        {
+            if (st.Token == tok && dropBd != null)
+                Subpx.End(dropBd);
+        };
+        trans.BeginAnimation(TranslateTransform.YProperty, openTrans);
     }
 
     private static void AnimateClose(ComboBox cmb, State st)
@@ -187,6 +194,7 @@ public static class FluentCombo
         int tok = ++st.Token;
 
         var card = cmb.Template?.FindName("PopupCard", cmb) as FrameworkElement;
+        var dropBd = cmb.Template?.FindName("DropDownBorder", cmb) as FrameworkElement;
         var scale = cmb.Template?.FindName("DropScale", cmb) as ScaleTransform;
         var trans = cmb.Template?.FindName("DropTrans", cmb) as TranslateTransform;
         var chevRot = cmb.Template?.FindName("ChevronRot", cmb) as RotateTransform;
@@ -203,6 +211,7 @@ public static class FluentCombo
         }
 
         card.IsHitTestVisible = false;
+        if (dropBd != null) Subpx.Begin(dropBd);
 
         chevRot?.BeginAnimation(RotateTransform.AngleProperty,
             new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(200)) { EasingFunction = Md3EmphasizedEase.Shared });
@@ -227,9 +236,12 @@ public static class FluentCombo
     private static void ResetPopupVisuals(ComboBox cmb, bool chevronOpen)
     {
         var card = cmb.Template?.FindName("PopupCard", cmb) as FrameworkElement;
+        var dropBd = cmb.Template?.FindName("DropDownBorder", cmb) as FrameworkElement;
         var scale = cmb.Template?.FindName("DropScale", cmb) as ScaleTransform;
         var trans = cmb.Template?.FindName("DropTrans", cmb) as TranslateTransform;
         var chevRot = cmb.Template?.FindName("ChevronRot", cmb) as RotateTransform;
+
+        if (dropBd != null) Subpx.End(dropBd);
 
         if (card != null)
         {

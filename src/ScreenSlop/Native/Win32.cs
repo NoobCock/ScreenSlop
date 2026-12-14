@@ -21,6 +21,7 @@ internal static class Win32
     public const uint SRCCOPY = 0x00CC0020;
     public const uint CAPTUREBLT = 0x40000000;
 
+    public const int VREFRESH = 116;
     public const int DWMWA_NCRENDERING_POLICY = 2;
     public const int DWMNCRP_DISABLED = 1;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -184,6 +185,17 @@ internal static class Win32
         public RECT rcMonitor;
         public RECT rcWork;
         public uint dwFlags;
+    }
+
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
+    public struct MONITORINFOEX
+    {
+        public int cbSize;
+        public RECT rcMonitor;
+        public RECT rcWork;
+        public uint dwFlags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string szDevice;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -361,6 +373,7 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
+    [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
     [DllImport("user32.dll")] public static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
@@ -396,7 +409,9 @@ internal static class Win32
     [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateDC(string? pwszDriver, string pwszDevice, string? pszPort, IntPtr pdm);
     [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
+    [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
     [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr ho);
     [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, uint rop);
@@ -436,6 +451,41 @@ internal static class Win32
     {
         if (hwnd == IntPtr.Zero) return;
         SetWindowDisplayAffinity(hwnd, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
+    }
+
+    public static int GetMaxDisplayRefreshHz()
+    {
+        int best = 0;
+        try
+        {
+            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
+            {
+                var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
+                if (GetMonitorInfo(hMon, ref mi) && !string.IsNullOrEmpty(mi.szDevice))
+                {
+                    IntPtr dc = CreateDC(null, mi.szDevice, null, IntPtr.Zero);
+                    if (dc != IntPtr.Zero)
+                    {
+                        int hz = GetDeviceCaps(dc, VREFRESH);
+                        DeleteDC(dc);
+                        if (hz > best && hz <= 500) best = hz;
+                    }
+                }
+                return true;
+            }, IntPtr.Zero);
+        }
+        catch { }
+
+        if (best <= 1)
+        {
+            IntPtr sdc = GetDC(IntPtr.Zero);
+            if (sdc != IntPtr.Zero)
+            {
+                best = GetDeviceCaps(sdc, VREFRESH);
+                ReleaseDC(IntPtr.Zero, sdc);
+            }
+        }
+        return Math.Clamp(best <= 1 ? 120 : best, 60, 360);
     }
 
     public static (string Title, string ProcessName) ReadWindowMeta(IntPtr hwnd)

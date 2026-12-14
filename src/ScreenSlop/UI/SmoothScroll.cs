@@ -16,10 +16,13 @@ internal static class SmoothScroll
     private sealed class Track
     {
         public ScrollViewer? View;
+        public FrameworkElement? SubTarget;
+        public readonly TranslateTransform SubTrans = new();
         public double CurY;
         public double TargetY;
         public double LastAppliedY;
         public bool Active;
+        public bool SubActive;
     }
 
     private static readonly ConditionalWeakTable<ScrollViewer, Track> Map = new();
@@ -78,11 +81,15 @@ internal static class SmoothScroll
             tr.TargetY = sv.VerticalOffset;
         }
 
-        // Clamp immediately so overscrolling at top/bottom never accumulates dead reverse-scroll debt
-        tr.TargetY = Math.Clamp(tr.TargetY + deltaY, 0.0, max);
+        // Clamp & snap resting target to an exact physical pixel so sub-pixel glide settles with 0.00px end-snap
+        double dpiY = SafeDpiY(sv);
+        double rawTarget = Math.Clamp(tr.TargetY + deltaY, 0.0, max);
+        tr.TargetY = rawTarget <= 0.0 || rawTarget >= max
+            ? rawTarget
+            : Math.Clamp(Math.Round(rawTarget * dpiY) / dpiY, 0.0, max);
         e.Handled = true;
 
-        if (Math.Abs(tr.TargetY - tr.CurY) < 0.2)
+        if (Math.Abs(tr.TargetY - tr.CurY) < 0.025)
             return;
 
         if (!tr.Active)
@@ -127,14 +134,20 @@ internal static class SmoothScroll
             return;
         }
 
+        double dpiY = SafeDpiY(sv);
+        double snapped = clamped <= 0.0 || clamped >= sv.ScrollableHeight
+            ? clamped
+            : Math.Clamp(Math.Round(clamped * dpiY) / dpiY, 0.0, sv.ScrollableHeight);
+
         var tr = Map.GetOrCreateValue(sv);
         tr.View = sv;
         tr.CurY = sv.VerticalOffset;
         tr.LastAppliedY = tr.CurY;
-        tr.TargetY = clamped;
-        if (Math.Abs(tr.TargetY - tr.CurY) < 0.5)
+        tr.TargetY = snapped;
+        if (Math.Abs(tr.TargetY - tr.CurY) < 0.05)
         {
-            sv.ScrollToVerticalOffset(clamped);
+            DetachSubpixel(tr);
+            sv.ScrollToVerticalOffset(snapped);
             return;
         }
         if (!tr.Active)
@@ -145,9 +158,46 @@ internal static class SmoothScroll
         }
     }
 
+    private static double SafeDpiY(Visual v)
+    {
+        double dy = VisualTreeHelper.GetDpi(v).DpiScaleY;
+        return dy > 0 ? dy : 1.0;
+    }
+
+    private static void AttachSubpixel(Track tr, ScrollViewer sv)
+    {
+        if (tr.SubActive) return;
+        if (sv.Content is not FrameworkElement fe || fe.ActualHeight > 3200.0) return;
+        if (fe.RenderTransform != null &&
+            !ReferenceEquals(fe.RenderTransform, Transform.Identity) &&
+            !ReferenceEquals(fe.RenderTransform, tr.SubTrans))
+            return;
+
+        tr.SubTarget = fe;
+        fe.RenderTransform = tr.SubTrans;
+        Subpx.Begin(fe);
+        tr.SubActive = true;
+    }
+
+    private static void DetachSubpixel(Track tr)
+    {
+        if (!tr.SubActive) return;
+        tr.SubActive = false;
+        tr.SubTrans.Y = 0.0;
+        if (tr.SubTarget is { } fe)
+        {
+            if (ReferenceEquals(fe.RenderTransform, tr.SubTrans))
+                fe.RenderTransform = Transform.Identity;
+            Subpx.End(fe);
+            tr.SubTarget = null;
+        }
+    }
+
     private static void StopTrack(ScrollViewer sv)
     {
-        if (!Map.TryGetValue(sv, out var tr) || !tr.Active) return;
+        if (!Map.TryGetValue(sv, out var tr)) return;
+        DetachSubpixel(tr);
+        if (!tr.Active) return;
         tr.Active = false;
         Active.Remove(tr);
         if (Active.Count == 0) StopLoop();
@@ -187,6 +237,7 @@ internal static class SmoothScroll
 
             if (sv == null || !sv.IsLoaded || !sv.IsVisible || sv.ScrollableHeight <= 0)
             {
+                DetachSubpixel(tr);
                 tr.Active = false;
                 Active.RemoveAt(i);
                 continue;
@@ -195,6 +246,7 @@ internal static class SmoothScroll
             // Detect external scrollbar thumb drag or Home/End jump
             if (Math.Abs(sv.VerticalOffset - tr.LastAppliedY) > 1.5)
             {
+                DetachSubpixel(tr);
                 tr.CurY = sv.VerticalOffset;
                 tr.TargetY = sv.VerticalOffset;
                 tr.Active = false;
@@ -202,13 +254,15 @@ internal static class SmoothScroll
                 continue;
             }
 
-            tr.TargetY = Math.Clamp(tr.TargetY, 0.0, sv.ScrollableHeight);
+            double max = sv.ScrollableHeight;
+            tr.TargetY = Math.Clamp(tr.TargetY, 0.0, max);
             double diff = tr.TargetY - tr.CurY;
 
-            if (Math.Abs(diff) <= 0.25)
+            if (Math.Abs(diff) <= 0.025)
             {
                 tr.CurY = tr.TargetY;
                 tr.LastAppliedY = tr.CurY;
+                DetachSubpixel(tr);
                 sv.ScrollToVerticalOffset(tr.CurY);
                 tr.Active = false;
                 Active.RemoveAt(i);
@@ -216,8 +270,24 @@ internal static class SmoothScroll
             }
 
             tr.CurY += diff * k;
-            tr.LastAppliedY = tr.CurY;
-            sv.ScrollToVerticalOffset(tr.CurY);
+            AttachSubpixel(tr, sv);
+            if (tr.SubActive)
+            {
+                // Split CurY into integer-pixel ScrollOffset + fractional GPU TranslateTransform remainder: exact sub-pixel glide!
+                double dpiY = SafeDpiY(sv);
+                double intY = Math.Clamp(Math.Floor(tr.CurY * dpiY) / dpiY, 0.0, max);
+                if (Math.Abs(intY - tr.LastAppliedY) > 1e-6)
+                {
+                    tr.LastAppliedY = intY;
+                    sv.ScrollToVerticalOffset(intY);
+                }
+                tr.SubTrans.Y = intY - tr.CurY;
+            }
+            else
+            {
+                tr.LastAppliedY = tr.CurY;
+                sv.ScrollToVerticalOffset(tr.CurY);
+            }
         }
 
         if (Active.Count == 0)

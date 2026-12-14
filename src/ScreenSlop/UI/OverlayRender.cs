@@ -12,7 +12,7 @@ public sealed class BackdropCanvas : FrameworkElement
 
     public BackdropCanvas()
     {
-        SnapsToDevicePixels = true;
+        SnapsToDevicePixels = false;
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.NearestNeighbor);
     }
 

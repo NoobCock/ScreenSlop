@@ -20,6 +20,7 @@ internal sealed class VarFlyout
     private readonly Grid _card;
 
     private readonly Border _catPane;
+    private readonly Border _catBody;
     private readonly ScaleTransform _catSc = new(1, 1);
     private readonly TranslateTransform _catTr = new(0, 0);
     private readonly Border _catPill;
@@ -45,6 +46,7 @@ internal sealed class VarFlyout
     private int _activeCat = -1;
     private string _filterPrefix = "";
     private int _animTok;
+    private int _catAnimTok;
     private bool _logicalOpen;
     private bool _openedByTyping;
     private bool _suppressTextWatch;
@@ -55,6 +57,8 @@ internal sealed class VarFlyout
         _owner = owner;
 
         var host = new Grid { Margin = new Thickness(16, 14, 16, 20), Focusable = false };
+        TextOptions.SetTextFormattingMode(host, TextFormattingMode.Display);
+        TextOptions.SetTextRenderingMode(host, TextRenderingMode.Grayscale);
         _card = new Grid { Focusable = false };
         _card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         _card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -68,13 +72,15 @@ internal sealed class VarFlyout
             Margin = new Thickness(0, 1, 0, 0),
             VerticalAlignment = VerticalAlignment.Top,
             IsHitTestVisible = false,
+            SnapsToDevicePixels = false,
+            UseLayoutRounding = false,
             RenderTransform = _catPillTr
         };
         _catPill.SetResourceReference(Border.BackgroundProperty, "AccentFillColorDefaultBrush");
         catInner.Children.Add(_catPill);
         catInner.Children.Add(_catStack);
 
-        _catPane = MakeMenuShell(catInner, minW: 142, out _);
+        _catPane = MakeMenuShell(catInner, minW: 142, out _catBody);
         _catPane.VerticalAlignment = VerticalAlignment.Top;
         _catPane.RenderTransformOrigin = new Point(0, 0);
         var catTg = new TransformGroup();
@@ -356,7 +362,6 @@ internal sealed class VarFlyout
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Padding = new Thickness(4),
-            SnapsToDevicePixels = true,
             Focusable = false,
             Child = content
         };
@@ -473,16 +478,23 @@ internal sealed class VarFlyout
         double startCatX = viaTyping ? 0.0 : -14.0;
         double startCatY = viaTyping ? -12.0 : -4.0;
 
+        Subpx.Begin(_catBody);
+        Subpx.Begin(_subBody);
+
         _catPane.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(240)) { EasingFunction = ease });
         _catSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, catDur) { EasingFunction = ease });
         _catSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, catDur) { EasingFunction = ease });
         _catTr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(startCatX, 0.0, catDur) { EasingFunction = ease });
-        _catTr.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(startCatY, 0.0, catDur) { EasingFunction = ease });
+        var catY = new DoubleAnimation(startCatY, 0.0, catDur) { EasingFunction = ease };
+        catY.Completed += (_, _) => { if (_animTok == tok && _logicalOpen) Subpx.End(_catBody); };
+        _catTr.BeginAnimation(TranslateTransform.YProperty, catY);
 
         _subPane.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(260)) { BeginTime = subDelay, EasingFunction = ease });
         _subAnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.94, 1.0, subDur) { BeginTime = subDelay, EasingFunction = ease });
         _subAnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.94, 1.0, subDur) { BeginTime = subDelay, EasingFunction = ease });
-        _subAnimTr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-18.0, 0.0, subDur) { BeginTime = subDelay, EasingFunction = ease });
+        var subX = new DoubleAnimation(-18.0, 0.0, subDur) { BeginTime = subDelay, EasingFunction = ease };
+        subX.Completed += (_, _) => { if (_animTok == tok && _logicalOpen) Subpx.End(_subBody); };
+        _subAnimTr.BeginAnimation(TranslateTransform.XProperty, subX);
     }
 
     public void Hide(bool animate) => HideCore(animate, keepEditSession: false);
@@ -505,6 +517,8 @@ internal sealed class VarFlyout
         }
 
         _card.IsHitTestVisible = false;
+        Subpx.Begin(_catBody);
+        Subpx.Begin(_subBody);
         var ease = Md3DecelEase.Shared;
         var subDur = TimeSpan.FromMilliseconds(210);
         var catDur = TimeSpan.FromMilliseconds(230);
@@ -556,6 +570,8 @@ internal sealed class VarFlyout
         _subBody.Opacity = 1.0;
         _subAnimSc.ScaleX = 1.0; _subAnimSc.ScaleY = 1.0;
         _subAnimTr.X = 0.0; _subAnimTr.Y = 0.0;
+        Subpx.End(_catBody);
+        Subpx.End(_subBody);
         _card.IsHitTestVisible = true;
     }
 
@@ -650,16 +666,19 @@ internal sealed class VarFlyout
         }
 
         // Glide active category pill + glide & unfold right expanded hint sub-window
+        int catTok = ++_catAnimTok;
         double curPillY = _catPillTr.Y;
         double curSubY = _subOffsetTr.Y;
         _catPillTr.BeginAnimation(TranslateTransform.YProperty,
             new DoubleAnimation(curPillY, pillY, TimeSpan.FromMilliseconds(300)) { EasingFunction = Md3EmphasizedEase.Shared });
 
-        var decel = Md3DecelEase.Shared;
-        _subOffsetTr.BeginAnimation(TranslateTransform.YProperty,
-            new DoubleAnimation(curSubY, pillY, TimeSpan.FromMilliseconds(320)) { EasingFunction = decel });
-
         RefreshSubTokens(idx);
+        Subpx.Begin(_subBody);
+
+        var decel = Md3DecelEase.Shared;
+        var subOff = new DoubleAnimation(curSubY, pillY, TimeSpan.FromMilliseconds(320)) { EasingFunction = decel };
+        subOff.Completed += (_, _) => { if (_catAnimTok == catTok && _logicalOpen) Subpx.End(_subBody); };
+        _subOffsetTr.BeginAnimation(TranslateTransform.YProperty, subOff);
 
         var unfoldDur = TimeSpan.FromMilliseconds(300);
         _subBody.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.32, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = decel });

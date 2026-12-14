@@ -11,6 +11,20 @@
 
         <FontFamily x:Key="FluentIcons">Segoe Fluent Icons, Segoe MDL2 Assets</FontFamily>
 
+        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+            <Style.Triggers>
+                <Trigger Property="FontFamily" Value="{StaticResource FluentIcons}">
+                    <Setter Property="TextOptions.TextFormattingMode" Value="Ideal" />
+                    <Setter Property="TextOptions.TextRenderingMode" Value="Grayscale" />
+                    <Setter Property="CacheMode">
+                        <Setter.Value>
+                            <BitmapCache RenderAtScale="2" />
+                        </Setter.Value>
+                    </Setter>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+
         <Style x:Key="NavToggleBtn" TargetType="Button">
             <Setter Property="Width" Value="40" />
             <Setter Property="Height" Value="36" />
@@ -199,7 +213,6 @@
             <Setter Property="Border.CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
             <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
             <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
@@ -208,7 +221,7 @@
                                 BorderBrush="{TemplateBinding BorderBrush}"
                                 BorderThickness="{TemplateBinding BorderThickness}"
                                 CornerRadius="{TemplateBinding Border.CornerRadius}"
-                                SnapsToDevicePixels="True">
+                                SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
                             <ScrollViewer x:Name="PART_ContentHost"
                                           Margin="{TemplateBinding Padding}"
                                           VerticalAlignment="Center"
@@ -300,20 +313,93 @@
                                 BorderThickness="1"
                                 Background="{DynamicResource ControlAltFillColorSecondaryBrush}"
                                 BorderBrush="{DynamicResource ControlStrongStrokeColorDefaultBrush}">
-                            <Canvas Width="38" Height="18">
+                            <Canvas Width="38" Height="18" SnapsToDevicePixels="False" UseLayoutRounding="False">
                                 <Ellipse x:Name="Knob" Width="12" Height="12"
                                          Canvas.Left="3" Canvas.Top="3"
-                                         Fill="{DynamicResource TextFillColorSecondaryBrush}" />
+                                         SnapsToDevicePixels="False" UseLayoutRounding="False"
+                                         RenderTransformOrigin="0.5,0.5"
+                                         Fill="{DynamicResource TextFillColorSecondaryBrush}">
+                                    <Ellipse.RenderTransform>
+                                        <TransformGroup>
+                                            <ScaleTransform ScaleX="1" ScaleY="1" />
+                                            <TranslateTransform X="0" Y="0" />
+                                        </TransformGroup>
+                                    </Ellipse.RenderTransform>
+                                </Ellipse>
                             </Canvas>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource ControlAltFillColorTertiaryBrush}" />
-                                <Setter TargetName="Knob" Property="Width" Value="14" />
-                                <Setter TargetName="Knob" Property="Height" Value="14" />
-                                <Setter TargetName="Knob" Property="Canvas.Top" Value="2" />
-                                <Setter TargetName="Knob" Property="Canvas.Left" Value="2" />
                             </Trigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                    <Condition Binding="{Binding Enabled, Source={x:Static local:AnimGate.Shared}}" Value="True" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)"
+                                                             To="1.167" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <local:Md3DecelEase />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)"
+                                                             To="1.167" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <local:Md3DecelEase />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiDataTrigger.EnterActions>
+                                <MultiDataTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)"
+                                                             To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <local:Md3DecelEase />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)"
+                                                             To="1" Duration="0:0:0.12">
+                                                <DoubleAnimation.EasingFunction>
+                                                    <local:Md3DecelEase />
+                                                </DoubleAnimation.EasingFunction>
+                                            </DoubleAnimation>
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiDataTrigger.ExitActions>
+                            </MultiDataTrigger>
+                            <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                    <Condition Binding="{Binding IsMouseOver, RelativeSource={RelativeSource Self}}" Value="True" />
+                                    <Condition Binding="{Binding Enabled, Source={x:Static local:AnimGate.Shared}}" Value="False" />
+                                </MultiDataTrigger.Conditions>
+                                <MultiDataTrigger.EnterActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)"
+                                                             To="1.167" Duration="0:0:0" />
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)"
+                                                             To="1.167" Duration="0:0:0" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiDataTrigger.EnterActions>
+                                <MultiDataTrigger.ExitActions>
+                                    <BeginStoryboard>
+                                        <Storyboard>
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleX)"
+                                                             To="1" Duration="0:0:0" />
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[0].(ScaleTransform.ScaleY)"
+                                                             To="1" Duration="0:0:0" />
+                                        </Storyboard>
+                                    </BeginStoryboard>
+                                </MultiDataTrigger.ExitActions>
+                            </MultiDataTrigger>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentFillColorDefaultBrush}" />
                                 <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource AccentFillColorDefaultBrush}" />
@@ -328,8 +414,8 @@
                                 <MultiDataTrigger.EnterActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(Canvas.Left)"
-                                                             From="3" To="23" Duration="0:0:0.22" FillBehavior="Stop">
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.X)"
+                                                             From="-20" To="0" Duration="0:0:0.22" FillBehavior="Stop">
                                                 <DoubleAnimation.EasingFunction>
                                                     <local:Md3EmphasizedEase />
                                                 </DoubleAnimation.EasingFunction>
@@ -340,8 +426,8 @@
                                 <MultiDataTrigger.ExitActions>
                                     <BeginStoryboard>
                                         <Storyboard>
-                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(Canvas.Left)"
-                                                             From="23" To="3" Duration="0:0:0.22" FillBehavior="Stop">
+                                            <DoubleAnimation Storyboard.TargetName="Knob" Storyboard.TargetProperty="(UIElement.RenderTransform).(TransformGroup.Children)[1].(TranslateTransform.X)"
+                                                             From="20" To="0" Duration="0:0:0.22" FillBehavior="Stop">
                                                 <DoubleAnimation.EasingFunction>
                                                     <local:Md3EmphasizedEase />
                                                 </DoubleAnimation.EasingFunction>
@@ -357,7 +443,6 @@
                                 </MultiTrigger.Conditions>
                                 <Setter TargetName="Track" Property="Background" Value="{DynamicResource AccentFillColorSecondaryBrush}" />
                                 <Setter TargetName="Track" Property="BorderBrush" Value="{DynamicResource AccentFillColorSecondaryBrush}" />
-                                <Setter TargetName="Knob" Property="Canvas.Left" Value="22" />
                             </MultiTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -373,7 +458,6 @@
             <Setter Property="Margin" Value="4,2,4,0" />
             <Setter Property="Padding" Value="11,7,10,7" />
             <Setter Property="Border.CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Template">
                 <Setter.Value>
@@ -383,7 +467,7 @@
                                 Background="{TemplateBinding Background}"
                                 CornerRadius="{TemplateBinding Border.CornerRadius}"
                                 VerticalAlignment="Stretch"
-                                SnapsToDevicePixels="True">
+                                SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
                             <Grid>
                                 <ContentPresenter x:Name="PART_ContentPresenter"
                                                   Margin="{TemplateBinding Padding}"
@@ -435,7 +519,6 @@
             <Setter Property="Border.CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
             <Setter Property="Popup.PopupAnimation" Value="None" />
             <Setter Property="Popup.Placement" Value="Bottom" />
-            <Setter Property="SnapsToDevicePixels" Value="True" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="local:FluentCombo.TrackOpen" Value="{Binding IsDropDownOpen, RelativeSource={RelativeSource Self}}" />
             <Setter Property="Template">
@@ -535,15 +618,13 @@
                                                 Padding="0,4,0,6"
                                                 CornerRadius="{DynamicResource PopupCornerRadius}"
                                                 BorderBrush="{DynamicResource ComboBoxDropDownBorderBrush}"
-                                                Background="{DynamicResource ComboBoxDropDownBackground}"
-                                                SnapsToDevicePixels="True">
+                                                Background="{DynamicResource ComboBoxDropDownBackground}">
                                             <ScrollViewer HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
                                                           VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
                                                           Foreground="{TemplateBinding Foreground}"
                                                           FontSize="{TemplateBinding FontSize}"
                                                           FontWeight="{TemplateBinding FontWeight}"
-                                                          MaxHeight="{TemplateBinding MaxDropDownHeight}"
-                                                          SnapsToDevicePixels="True">
+                                                          MaxHeight="{TemplateBinding MaxDropDownHeight}">
                                                 <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained" />
                                             </ScrollViewer>
                                         </Border>

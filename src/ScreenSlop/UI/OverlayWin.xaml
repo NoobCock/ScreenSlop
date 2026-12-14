@@ -12,6 +12,8 @@
         WindowStartupLocation="Manual"
         SnapsToDevicePixels="True"
         UseLayoutRounding="True"
+        TextOptions.TextFormattingMode="Display"
+        TextOptions.TextRenderingMode="Grayscale"
         input:InputMethod.IsInputMethodEnabled="False">
 
     <Window.Resources>

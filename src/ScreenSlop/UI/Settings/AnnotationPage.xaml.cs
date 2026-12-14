@@ -8,7 +8,7 @@ using System.Windows.Media;
 
 namespace ScreenSlop;
 
-public partial class MainWindow
+public partial class AnnotationPage : SettingsPage
 {
     private static readonly Color[] DefPalette =
     [
@@ -29,7 +29,9 @@ public partial class MainWindow
 
     private bool _syncingAnnotDef;
 
-    private void ApplyAnnotLang()
+    public AnnotationPage() => InitializeComponent();
+
+    internal void ApplyLang()
     {
         HdrAnnot.Text = L.S("标注与工具", "Annotations & Tools");
         LblDefColor.Text = L.S("默认标注颜色", "Default Annotation Color");
@@ -58,9 +60,8 @@ public partial class MainWindow
         };
     }
 
-    private void LoadAnnotDefaults(Cfg c)
+    internal void Init(Cfg c)
     {
-        _syncingAnnotDef = true;
         BuildDefColorSwatches(c.ColorHex);
 
         int sw = Math.Clamp(c.StrokeW, 1, 128);
@@ -82,10 +83,10 @@ public partial class MainWindow
         int mblk = Math.Clamp(c.MosaicBlock, 2, 128);
         SldDefMosBlock.Value = Math.Clamp(mblk, SldDefMosBlock.Minimum, SldDefMosBlock.Maximum);
         TxtDefMosBlock.Text = mblk.ToString(CultureInfo.InvariantCulture);
-        _syncingAnnotDef = false;
 
         SyncDefMosBlockLabel();
-        SetSectionOpen(WrapDefMosShape, mk != 2, animate: false);
+        Owner.SetSectionOpen(WrapDefMosShape, mk != 2, animate: false);
+        WireAnnotDefaults();
     }
 
     private void BuildDefColorSwatches(string activeHex)
@@ -147,16 +148,16 @@ public partial class MainWindow
 
         CmbDefMosKind.SelectionChanged += (_, _) =>
         {
-            if (_loading || _syncingAnnotDef) return;
+            if (_syncingAnnotDef) return;
             int mk = Math.Clamp(CmbDefMosKind.SelectedIndex, 0, 2);
             SaveUi(c => c.MosaicKind = mk);
             SyncDefMosBlockLabel();
-            SetSectionOpen(WrapDefMosShape, mk != 2, animate: true);
+            Owner.SetSectionOpen(WrapDefMosShape, mk != 2, animate: true);
         };
 
         CmbDefMosShape.SelectionChanged += (_, _) =>
         {
-            if (_loading || _syncingAnnotDef) return;
+            if (_syncingAnnotDef) return;
             bool isRect = CmbDefMosShape.SelectedIndex == 1;
             SaveUi(c => c.MosaicRectMode = isRect);
         };
@@ -168,7 +169,7 @@ public partial class MainWindow
     {
         sld.ValueChanged += (_, e) =>
         {
-            if (_loading || _syncingAnnotDef) return;
+            if (_syncingAnnotDef) return;
             double v = e.NewValue;
             foreach (int sp in snaps)
                 if (Math.Abs(v - sp) <= tol) { v = sp; break; }
@@ -186,7 +187,7 @@ public partial class MainWindow
 
         void Commit()
         {
-            if (_loading || _syncingAnnotDef) return;
+            if (_syncingAnnotDef) return;
             var cfg = App.Inst.Config;
             int iv = int.TryParse(box.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int p)
                 ? Math.Clamp(p, minV, maxV)
