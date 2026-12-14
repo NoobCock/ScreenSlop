@@ -34,8 +34,6 @@ public sealed unsafe partial class Shot
         return new SnapWin(IntPtr.Zero, MonAt(x, y).Bounds);
     }
 
-    public PxRect HitSnap(int x, int y) => HitSnapWin(x, y).Bounds;
-
     public IntPtr ResolveWinForBox(PxRect box, IntPtr hintHwnd)
     {
         if (box.Empty) return IntPtr.Zero;
@@ -174,26 +172,6 @@ public sealed unsafe partial class Shot
         }, IntPtr.Zero);
 
         return list;
-    }
-
-    public static PxRect ActiveWindowRect(Shot s, IntPtr ignoreHwnd)
-    {
-        IntPtr fg = Win32.GetForegroundWindow();
-        if (fg != IntPtr.Zero && fg != ignoreHwnd && Win32.IsWindowVisible(fg) && !Win32.IsIconic(fg))
-        {
-            if (Win32.DwmGetWindowAttribute(fg, Win32.DWMWA_EXTENDED_FRAME_BOUNDS, out Win32.RECT rc, Marshal.SizeOf<Win32.RECT>()) != 0)
-                Win32.GetWindowRect(fg, out rc);
-            var pr = new PxRect(rc.Left - s.Vx, rc.Top - s.Vy, rc.W, rc.H).Clamp(s.W, s.H);
-            if (Win32.IsZoomed(fg))
-            {
-                IntPtr hm = Win32.MonitorFromWindow(fg, Win32.MONITOR_DEFAULTTONEAREST);
-                foreach (var m in s.Mons)
-                    if (m.Handle == hm) { pr = pr.Intersect(m.Bounds); break; }
-            }
-            if (!pr.Empty) return pr;
-        }
-        var (cx, cy) = s.CursorPx();
-        return s.MonAt(cx, cy).Bounds;
     }
 
     private static IntPtr ResolveActiveDesktopHwnd(IntPtr ignoreHwnd)
@@ -346,9 +324,14 @@ public sealed unsafe partial class Shot
         if (Win32.DwmGetWindowAttribute(hwnd, Win32.DWMWA_EXTENDED_FRAME_BOUNDS, out Win32.RECT extRc, Marshal.SizeOf<Win32.RECT>()) != 0)
             extRc = winRc;
 
-        if (Win32.IsZoomed(hwnd))
+        bool zoomed = Win32.IsZoomed(hwnd);
+        IntPtr hm = Win32.MonitorFromWindow(hwnd, Win32.MONITOR_DEFAULTTONEAREST);
+        double monScale = 1.0;
+        if (hm != IntPtr.Zero && Win32.GetDpiForMonitor(hm, Win32.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX > 0)
+            monScale = dpiX / 96.0;
+
+        if (zoomed && hm != IntPtr.Zero)
         {
-            IntPtr hm = Win32.MonitorFromWindow(hwnd, Win32.MONITOR_DEFAULTTONEAREST);
             var mi = new Win32.MONITORINFO { cbSize = Marshal.SizeOf<Win32.MONITORINFO>() };
             if (Win32.GetMonitorInfo(hm, ref mi))
             {
@@ -389,9 +372,11 @@ public sealed unsafe partial class Shot
 
             oldObj = Win32.SelectObject(mdc, dib);
 
+            bool dwmPrint = true;
             bool ok = Win32.PrintWindow(hwnd, mdc, Win32.PW_RENDERFULLCONTENT);
             if (!ok || !HasNonBlackPixels((uint*) bits, winW, cropX, cropY, cw, ch))
             {
+                dwmPrint = false;
                 new Span<uint>((void*) bits, winW * winH).Clear();
                 ok = Win32.PrintWindow(hwnd, mdc, 0);
                 if (!ok || !HasNonBlackPixels((uint*) bits, winW, cropX, cropY, cw, ch))
@@ -403,27 +388,35 @@ public sealed unsafe partial class Shot
             outH = ch;
             bgra = new byte[cw * ch * 4];
 
-            const int cornerPad = 14;
+            int cornerPad = zoomed ? 0 : Math.Max(8, (int) Math.Ceiling(9.5 * monScale));
+            double innerRad = Math.Max(1.0, cornerPad - 1.5);
+            double innerRadSq = innerRad * innerRad;
+
             fixed (byte* pOut = bgra)
             {
                 for (int y = 0; y < ch; y++)
                 {
                     uint* sRow = (uint*) bits + (long) (cropY + y) * winW + cropX;
                     uint* dRow = (uint*) (pOut + (long) y * cw * 4);
-                    bool nearVertCorner = y < cornerPad || y >= ch - cornerPad;
+                    bool nearVertCorner = cornerPad > 0 && (y < cornerPad || y >= ch - cornerPad);
+                    double cornerDy = y < cornerPad ? (cornerPad - 0.5 - y) : (y >= ch - cornerPad ? (y - (ch - cornerPad) + 0.5) : 0.0);
 
                     for (int x = 0; x < cw; x++)
                     {
                         uint rawPx = sRow[x];
                         if (rawPx == 0 && nearVertCorner && (x < cornerPad || x >= cw - cornerPad) && bgShot != null)
                         {
-                            int bx = globalExtRc.X + x - bgShot.Vx;
-                            int by = globalExtRc.Y + y - bgShot.Vy;
-                            if ((uint) bx < (uint) bgShot.W && (uint) by < (uint) bgShot.H)
+                            double cornerDx = x < cornerPad ? (cornerPad - 0.5 - x) : (x - (cw - cornerPad) + 0.5);
+                            if (dwmPrint || (cornerDx * cornerDx + cornerDy * cornerDy >= innerRadSq))
                             {
-                                Color bc = bgShot.PixelAt(bx, by);
-                                dRow[x] = 0xFF000000u | ((uint) bc.R << 16) | ((uint) bc.G << 8) | bc.B;
-                                continue;
+                                int bx = globalExtRc.X + x - bgShot.Vx;
+                                int by = globalExtRc.Y + y - bgShot.Vy;
+                                if ((uint) bx < (uint) bgShot.W && (uint) by < (uint) bgShot.H)
+                                {
+                                    Color bc = bgShot.PixelAt(bx, by);
+                                    dRow[x] = 0xFF000000u | ((uint) bc.R << 16) | ((uint) bc.G << 8) | bc.B;
+                                    continue;
+                                }
                             }
                         }
                         dRow[x] = rawPx | 0xFF000000u;

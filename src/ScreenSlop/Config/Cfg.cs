@@ -68,11 +68,7 @@ public sealed class Cfg
     public int IosSize { get; set; } = 280;
     public int PhotoPos { get; set; } = 1;
     public int PhotoSize { get; set; } = 300;
-    // Legacy click action kept for config migration (0=DefaultViewer, 1=BuiltInEditor, 2=ShowInFolder, 3=ExternalEditor)
-    public int PreviewClickAction { get; set; } = 1;
-    public string ExternalEditorPath { get; set; } = "";
 
-    public int GestureSchema { get; set; } = 1;
     public int GesLeftClick { get; set; } = (int) ToastAct.BuiltInEditor;
     public int GesRightClick { get; set; } = (int) ToastAct.Dismiss;
     public int GesMiddleClick { get; set; } = (int) ToastAct.PinSticker;
@@ -201,22 +197,6 @@ public sealed class Cfg
         return false;
     }
 
-    private bool MigrateGesturesIfNeeded()
-    {
-        if (GestureSchema >= 1) return false;
-        GestureSchema = 1;
-        GesLeftClick = Math.Clamp(PreviewClickAction, 0, 3) switch
-        {
-            0 => (int) ToastAct.DefaultViewer,
-            2 => (int) ToastAct.ShowInFolder,
-            3 => (int) ToastAct.ExternalProgram,
-            _ => (int) ToastAct.BuiltInEditor
-        };
-        if (!string.IsNullOrWhiteSpace(ExternalEditorPath) && string.IsNullOrWhiteSpace(ExtLeftClick))
-            ExtLeftClick = ExternalEditorPath.Trim().Trim('"');
-        return true;
-    }
-
     public static Cfg Load()
     {
         try
@@ -227,11 +207,7 @@ public sealed class Cfg
                 var c = JsonSerializer.Deserialize<Cfg>(json, JsonOpts);
                 if (c != null)
                 {
-                    if (!json.Contains("\"GestureSchema\"", StringComparison.Ordinal))
-                        c.GestureSchema = 0;
-                    bool dirty = c.MigrateGesturesIfNeeded();
-                    if (c.ClampPreviewSizes(out _))
-                        dirty = true;
+                    bool dirty = c.ClampPreviewSizes(out _);
                     c.StickerBorderSize = Math.Clamp(c.StickerBorderSize, 0, 16);
                     if (dirty)
                         c.Save();

@@ -127,7 +127,6 @@ public static class NameFmt
 
     public static readonly CatDef[] SubDirCategories = [CatDateTime, CatIncremental, CatRandom, CatComputer];
     public static readonly CatDef[] FileCategories = [CatWindow, CatDateTime, CatIncremental, CatRandom, CatImage, CatComputer];
-    public static readonly CatDef[] Categories = FileCategories;
 
     public static bool IsKnownToken(string token, CatDef[] cats)
     {

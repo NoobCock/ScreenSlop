@@ -99,7 +99,7 @@ public partial class OverlayWin
         _active = null;
         _tool = ToolKind.None;
         _pickingScrollPt = true;
-        HideToolbarTemp();
+        HideToolbar();
         Cursor = Cursors.ScrollS;
         Repaint();
         Focus();

@@ -12,11 +12,6 @@ using System.Windows.Media;
 
 namespace ScreenSlop;
 
-// Zero-latency permanent physical-RAM SFX engine:
-// - Pre-decodes WAVs into VirtualAlloc + VirtualLock physical RAM (auto-expanding MinimumWorkingSetSize on quota 1453)
-// - Routes playback directly into WasapiMixer's continuous D0 "Pro Audio" stream (<0.2ms wake, zero D3 codec sleep!)
-// - Lock-free ConcurrentDictionary fast path in Sfx.Play() triggers already-cached clips in ~2us without worker-thread hop
-// - Falls back cleanly to winmm waveOut / MediaPlayer only when WASAPI device is unavailable or external format is non-WAV
 public static unsafe class Sfx
 {
     internal sealed class PcmClip
@@ -50,7 +45,7 @@ public static unsafe class Sfx
     }
 
     private readonly record struct LiveVoice(IntPtr HWave, IntPtr Hdr);
-    private readonly record struct Cmd(int Kind, string Spec, bool ForceReload); // 0=Play, 1=Preload, 2=KeepWarm, 3=Stop
+    private readonly record struct Cmd(int Kind, string Spec, bool ForceReload); // 0=Play, 1=Preload, 3=Stop
 
     private static readonly object QueueLock = new();
     private static readonly object WorkingSetLock = new();
@@ -64,7 +59,6 @@ public static unsafe class Sfx
     private static string[]? _presets;
     private static Thread? _worker;
     private static volatile bool _stopping;
-    private static volatile byte _touchSink;
 
     public static IReadOnlyList<string> Presets
     {
@@ -88,7 +82,7 @@ public static unsafe class Sfx
 
     private static void EnsureWorker()
     {
-        WasapiMixer.EnsureRunning(TouchAllCachedPages);
+        WasapiMixer.EnsureRunning();
         if (_worker != null || _stopping) return;
         lock (QueueLock)
         {
@@ -110,7 +104,7 @@ public static unsafe class Sfx
         WasapiMixer.SetKeepAliveWanted(hasAny);
         if (hasAny)
         {
-            WasapiMixer.EnsureRunning(TouchAllCachedPages);
+            WasapiMixer.EnsureRunning();
             Preload(shutterSpec, doneSpec);
         }
     }
@@ -145,7 +139,7 @@ public static unsafe class Sfx
     {
         if (_stopping || string.IsNullOrWhiteSpace(spec)) return;
         WasapiMixer.SetKeepAliveWanted(true);
-        WasapiMixer.EnsureRunning(TouchAllCachedPages);
+        WasapiMixer.EnsureRunning();
 
         string trimmed = spec.Trim();
         if (!IsPreset(trimmed) && !trimmed.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
@@ -163,24 +157,13 @@ public static unsafe class Sfx
         }
     }
 
-    // Never evicts loaded SFX clips from RAM; refreshes active keep-alive state & physical page touch
     public static void TrimIdle(params string?[] keepSpecs)
     {
         if (_stopping) return;
         bool hasAny = false;
         foreach (string? s in keepSpecs)
             if (!string.IsNullOrWhiteSpace(s)) { hasAny = true; break; }
-
         WasapiMixer.SetKeepAliveWanted(hasAny);
-        if (_worker == null || !hasAny) return;
-
-        lock (QueueLock)
-        {
-            foreach (string? s in keepSpecs)
-                if (!string.IsNullOrWhiteSpace(s))
-                    Queue.Enqueue(new Cmd(2, s.Trim(), ForceReload: false));
-            Monitor.Pulse(QueueLock);
-        }
     }
 
     public static void Play(string? spec)
@@ -302,10 +285,7 @@ public static unsafe class Sfx
                         PlayPcmOnWorker(cmd.Spec);
                         break;
                     case 1:
-                        PreloadOnWorker(cmd.Spec, cmd.ForceReload);
-                        break;
-                    case 2:
-                        KeepWarmOnWorker(cmd.Spec);
+                        EnsureClipLoaded(cmd.Spec, cmd.ForceReload);
                         break;
                 }
             }
@@ -314,21 +294,6 @@ public static unsafe class Sfx
 
         ReapFallbackVoices(forceCloseAll: true);
         ReleaseAllCachedClips();
-    }
-
-    private static void PreloadOnWorker(string spec, bool forceReload)
-    {
-        var clip = EnsureClipLoaded(spec, forceReload);
-        if (clip != null)
-            TouchPages(clip);
-    }
-
-    private static void KeepWarmOnWorker(string spec)
-    {
-        if (Cache.TryGetValue(spec, out var clip))
-            TouchPages(clip);
-        else
-            PreloadOnWorker(spec, forceReload: false);
     }
 
     private static void PlayPcmOnWorker(string spec)
@@ -394,25 +359,6 @@ public static unsafe class Sfx
 
         Cache[spec] = clip;
         return clip;
-    }
-
-    private static void TouchAllCachedPages()
-    {
-        foreach (var kv in Cache)
-            TouchPages(kv.Value);
-    }
-
-    private static void TouchPages(PcmClip clip)
-    {
-        IntPtr ptr = clip.Data;
-        uint len = clip.Len;
-        if (ptr == IntPtr.Zero || len == 0) return;
-        byte* p = (byte*) ptr;
-        byte acc = 0;
-        for (uint off = 0; off < len; off += 4096)
-            acc ^= p[off];
-        acc ^= p[len - 1];
-        _touchSink = acc;
     }
 
     private static void ReapFallbackVoices(bool forceCloseAll = false)
@@ -494,7 +440,6 @@ public static unsafe class Sfx
             SampleRate = fmt.nSamplesPerSec,
             Locked = locked
         };
-        TouchPages(clip);
         return clip;
     }
 

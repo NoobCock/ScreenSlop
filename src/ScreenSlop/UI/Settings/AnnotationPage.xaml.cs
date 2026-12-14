@@ -1,34 +1,12 @@
 using System;
-using System.Globalization;
-using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 
 namespace ScreenSlop;
 
 public partial class AnnotationPage : SettingsPage
 {
-    private static readonly Color[] DefPalette =
-    [
-        Color.FromRgb(229, 57, 53),
-        Color.FromRgb(251, 140, 0),
-        Color.FromRgb(253, 216, 53),
-        Color.FromRgb(67, 160, 71),
-        Color.FromRgb(0, 120, 212),
-        Color.FromRgb(142, 36, 170),
-        Color.FromRgb(255, 255, 255),
-        Color.FromRgb(24, 26, 31)
-    ];
-
-    private static readonly int[] DefStrokeSnaps = [1, 2, 4, 8, 12, 16, 20, 24];
-    private static readonly int[] DefFontSnaps = [10, 12, 14, 16, 18, 24, 32, 48, 64, 72];
-    private static readonly int[] DefMosBrushSnaps = [8, 16, 24, 36, 48, 64];
-    private static readonly int[] DefMosBlockSnaps = [4, 8, 12, 18, 24, 32];
-
-    private bool _syncingAnnotDef;
-
     public AnnotationPage() => InitializeComponent();
 
     internal void ApplyLang()
@@ -64,25 +42,15 @@ public partial class AnnotationPage : SettingsPage
     {
         BuildDefColorSwatches(c.ColorHex);
 
-        int sw = Math.Clamp(c.StrokeW, 1, 128);
-        SldDefStroke.Value = Math.Clamp(sw, SldDefStroke.Minimum, SldDefStroke.Maximum);
-        TxtDefStroke.Text = sw.ToString(CultureInfo.InvariantCulture);
-
-        int fs = Math.Clamp(c.FontSz, 10, 128);
-        SldDefFont.Value = Math.Clamp(fs, SldDefFont.Minimum, SldDefFont.Maximum);
-        TxtDefFont.Text = fs.ToString(CultureInfo.InvariantCulture);
+        AnnotUi.SyncPair(SldDefStroke, TxtDefStroke, Math.Clamp(c.StrokeW, 1, 128));
+        AnnotUi.SyncPair(SldDefFont, TxtDefFont, Math.Clamp(c.FontSz, 10, 128));
 
         int mk = Math.Clamp(c.MosaicKind, 0, 2);
         CmbDefMosKind.SelectedIndex = mk;
         CmbDefMosShape.SelectedIndex = c.MosaicRectMode ? 1 : 0;
 
-        int mb = Math.Clamp(c.MosaicBrush, 4, 200);
-        SldDefMosBrush.Value = Math.Clamp(mb, SldDefMosBrush.Minimum, SldDefMosBrush.Maximum);
-        TxtDefMosBrush.Text = mb.ToString(CultureInfo.InvariantCulture);
-
-        int mblk = Math.Clamp(c.MosaicBlock, 2, 128);
-        SldDefMosBlock.Value = Math.Clamp(mblk, SldDefMosBlock.Minimum, SldDefMosBlock.Maximum);
-        TxtDefMosBlock.Text = mblk.ToString(CultureInfo.InvariantCulture);
+        AnnotUi.SyncPair(SldDefMosBrush, TxtDefMosBrush, Math.Clamp(c.MosaicBrush, 4, 200));
+        AnnotUi.SyncPair(SldDefMosBlock, TxtDefMosBlock, Math.Clamp(c.MosaicBlock, 2, 128));
 
         SyncDefMosBlockLabel();
         Owner.SetSectionOpen(WrapDefMosShape, mk != 2, animate: false);
@@ -93,7 +61,7 @@ public partial class AnnotationPage : SettingsPage
 
     private void BuildDefColorSwatches(string activeHex, bool animate = false)
     {
-        Color activeCol = DefPalette[0];
+        Color activeCol = AnnotUi.Palette[0];
         try { if (ColorConverter.ConvertFromString(activeHex) is Color parsed) activeCol = parsed; } catch { }
 
         Color accentCol = TryFindResource("AccentFillColorDefaultBrush") is SolidColorBrush ab
@@ -102,7 +70,7 @@ public partial class AnnotationPage : SettingsPage
 
         ColorSwatches.Sync(
             PnlDefColors,
-            DefPalette,
+            AnnotUi.Palette,
             activeCol,
             accentCol,
             Color.FromArgb(110, 130, 138, 150),
@@ -116,21 +84,20 @@ public partial class AnnotationPage : SettingsPage
 
     private void WireAnnotDefaults()
     {
-        WireDefSliderPair(SldDefStroke, TxtDefStroke, DefStrokeSnaps, 0.9, 1, 128,
-            c => c.StrokeW, (c, v) => c.StrokeW = v);
+        AnnotUi.WireSnapPair(SldDefStroke, TxtDefStroke, AnnotUi.StrokeSnaps, 0.9, 1, 128,
+            () => App.Inst.Config.StrokeW, v => SaveUi(c => c.StrokeW = v), liveText: false);
 
-        WireDefSliderPair(SldDefFont, TxtDefFont, DefFontSnaps, 1.4, 10, 128,
-            c => c.FontSz, (c, v) => c.FontSz = v);
+        AnnotUi.WireSnapPair(SldDefFont, TxtDefFont, AnnotUi.FontSnaps, 1.4, 10, 128,
+            () => App.Inst.Config.FontSz, v => SaveUi(c => c.FontSz = v), liveText: false);
 
-        WireDefSliderPair(SldDefMosBrush, TxtDefMosBrush, DefMosBrushSnaps, 1.6, 4, 200,
-            c => c.MosaicBrush, (c, v) => c.MosaicBrush = v);
+        AnnotUi.WireSnapPair(SldDefMosBrush, TxtDefMosBrush, AnnotUi.MosBrushSnaps, 1.6, 4, 200,
+            () => App.Inst.Config.MosaicBrush, v => SaveUi(c => c.MosaicBrush = v), liveText: false);
 
-        WireDefSliderPair(SldDefMosBlock, TxtDefMosBlock, DefMosBlockSnaps, 1.1, 2, 128,
-            c => c.MosaicBlock, (c, v) => c.MosaicBlock = v);
+        AnnotUi.WireSnapPair(SldDefMosBlock, TxtDefMosBlock, AnnotUi.MosBlockSnaps, 1.1, 2, 128,
+            () => App.Inst.Config.MosaicBlock, v => SaveUi(c => c.MosaicBlock = v), liveText: false);
 
         CmbDefMosKind.SelectionChanged += (_, _) =>
         {
-            if (_syncingAnnotDef) return;
             int mk = Math.Clamp(CmbDefMosKind.SelectedIndex, 0, 2);
             SaveUi(c => c.MosaicKind = mk);
             SyncDefMosBlockLabel();
@@ -139,59 +106,7 @@ public partial class AnnotationPage : SettingsPage
 
         CmbDefMosShape.SelectionChanged += (_, _) =>
         {
-            if (_syncingAnnotDef) return;
-            bool isRect = CmbDefMosShape.SelectedIndex == 1;
-            SaveUi(c => c.MosaicRectMode = isRect);
-        };
-    }
-
-    private void WireDefSliderPair(
-        Slider sld, TextBox box, int[] snaps, double tol, int minV, int maxV,
-        Func<Cfg, int> getter, Action<Cfg, int> setter)
-    {
-        sld.ValueChanged += (_, e) =>
-        {
-            if (_syncingAnnotDef) return;
-            double v = e.NewValue;
-            foreach (int sp in snaps)
-                if (Math.Abs(v - sp) <= tol) { v = sp; break; }
-            int iv = Math.Clamp((int) Math.Round(v), (int) sld.Minimum, (int) sld.Maximum);
-
-            _syncingAnnotDef = true;
-            if (Math.Abs(sld.Value - iv) > 0.01) sld.Value = iv;
-            box.Text = iv.ToString(CultureInfo.InvariantCulture);
-            _syncingAnnotDef = false;
-
-            SaveUi(c => setter(c, iv));
-        };
-
-        box.PreviewTextInput += (_, e) => e.Handled = string.IsNullOrEmpty(e.Text) || !e.Text.All(char.IsDigit);
-
-        void Commit()
-        {
-            if (_syncingAnnotDef) return;
-            var cfg = App.Inst.Config;
-            int iv = int.TryParse(box.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int p)
-                ? Math.Clamp(p, minV, maxV)
-                : getter(cfg);
-
-            _syncingAnnotDef = true;
-            box.Text = iv.ToString(CultureInfo.InvariantCulture);
-            sld.Value = Math.Clamp(iv, sld.Minimum, sld.Maximum);
-            _syncingAnnotDef = false;
-
-            SaveUi(c => setter(c, iv));
-        }
-
-        box.LostFocus += (_, _) => Commit();
-        box.KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Enter)
-            {
-                Commit();
-                Keyboard.ClearFocus();
-                e.Handled = true;
-            }
+            SaveUi(c => c.MosaicRectMode = CmbDefMosShape.SelectedIndex == 1);
         };
     }
 }

@@ -7,10 +7,51 @@ using System.Windows.Media.Imaging;
 
 namespace ScreenSlop;
 
+internal sealed unsafe class GdiDib : IDisposable
+{
+    public readonly int W;
+    public readonly int H;
+    public IntPtr Mdc;
+    public IntPtr Dib;
+    public IntPtr OldObj;
+    public IntPtr Bits;
+
+    public GdiDib(int w, int h)
+    {
+        W = w;
+        H = h;
+        IntPtr sdc = Win32.GetDC(IntPtr.Zero);
+        Mdc = Win32.CreateCompatibleDC(sdc);
+        var bmi = new Win32.BITMAPINFO
+        {
+            bmiHeader = new Win32.BITMAPINFOHEADER
+            {
+                biSize = (uint) sizeof(Win32.BITMAPINFOHEADER),
+                biWidth = w,
+                biHeight = -h,
+                biPlanes = 1,
+                biBitCount = 32
+            }
+        };
+        Dib = Win32.CreateDIBSection(sdc, ref bmi, 0, out Bits, IntPtr.Zero, 0);
+        OldObj = Win32.SelectObject(Mdc, Dib);
+        Win32.ReleaseDC(IntPtr.Zero, sdc);
+    }
+
+    public void Dispose()
+    {
+        if (Mdc != IntPtr.Zero)
+        {
+            if (OldObj != IntPtr.Zero) Win32.SelectObject(Mdc, OldObj);
+            if (Dib != IntPtr.Zero) Win32.DeleteObject(Dib);
+            Win32.DeleteDC(Mdc);
+            Mdc = Dib = OldObj = Bits = IntPtr.Zero;
+        }
+    }
+}
+
 public sealed unsafe partial class Shot
 {
-    // Single shared FileMapping backing BOTH GDI CreateDIBSection and WPF InteropBitmap:
-    // 1 physical copy (15.6MB @ 2560x1600) instead of 3 separate copies (DIB + byte[] + WriteableBitmap = 47MB)!
     private sealed class FrameBuf : IDisposable
     {
         public readonly int W;
@@ -128,50 +169,7 @@ public sealed unsafe partial class Shot
 
     private const int MaxIdlePooled = 1;
     private static readonly Stack<FrameBuf> FreeBufs = new();
-    private static DirectDib? _fastDib;
-
-    private sealed class DirectDib : IDisposable
-    {
-        public readonly int W;
-        public readonly int H;
-        public IntPtr Mdc;
-        public IntPtr Dib;
-        public IntPtr OldObj;
-        public IntPtr Bits;
-
-        public DirectDib(int w, int h)
-        {
-            W = w;
-            H = h;
-            IntPtr sdc = Win32.GetDC(IntPtr.Zero);
-            Mdc = Win32.CreateCompatibleDC(sdc);
-            var bmi = new Win32.BITMAPINFO
-            {
-                bmiHeader = new Win32.BITMAPINFOHEADER
-                {
-                    biSize = (uint) Marshal.SizeOf<Win32.BITMAPINFOHEADER>(),
-                    biWidth = w,
-                    biHeight = -h, // top-down BGRA32
-                    biPlanes = 1,
-                    biBitCount = 32
-                }
-            };
-            Dib = Win32.CreateDIBSection(sdc, ref bmi, 0, out Bits, IntPtr.Zero, 0);
-            OldObj = Win32.SelectObject(Mdc, Dib);
-            Win32.ReleaseDC(IntPtr.Zero, sdc);
-        }
-
-        public void Dispose()
-        {
-            if (Mdc != IntPtr.Zero)
-            {
-                if (OldObj != IntPtr.Zero) Win32.SelectObject(Mdc, OldObj);
-                if (Dib != IntPtr.Zero) Win32.DeleteObject(Dib);
-                Win32.DeleteDC(Mdc);
-                Mdc = Dib = OldObj = Bits = IntPtr.Zero;
-            }
-        }
-    }
+    private static GdiDib? _fastDib;
 
     private FrameBuf? _buf;
     private StandaloneMem? _standalone;

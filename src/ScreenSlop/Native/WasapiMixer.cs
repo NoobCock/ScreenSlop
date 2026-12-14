@@ -5,11 +5,6 @@ using System.Threading;
 
 namespace ScreenSlop;
 
-// Persistent low-latency WASAPI shared-mode polyphonic mixer ("Pro Audio" MMCSS):
-// - Streams an inaudible -114 dBFS (2e-6f) 2 Hz zero-DC pilot while SFX is enabled & user is active (<15 min idle),
-//   preventing Intel SST (1s) / Realtek (5s) / NVIDIA HDMI (4s) / Nahimic / Sonar from powering down to D3 sleep
-// - Wakes in ~0.2ms on hWakeEvent with ~6-12ms low-padding headroom for instant attack response even after hours of idle
-// - Automatically follows default output endpoint switches & pauses cleanly when user walks away so Windows sleep works
 internal static unsafe class WasapiMixer
 {
     private const uint CLSCTX_ALL = 23;
@@ -18,9 +13,9 @@ internal static unsafe class WasapiMixer
     private const uint AUDCLNT_STREAMFLAGS_NOPERSIST = 0x00080000;
     private const uint AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000;
     private const uint AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000;
-    private const uint UserAwayPauseMs = 15u * 60u * 1000u; // Pause D0 keep-alive after 15 min without mouse/keyboard input
+    private const uint UserAwayPauseMs = 15u * 60u * 1000u;
     private const int MaxVoices = 16;
-    private const float PilotAmp = 2.0e-6f; // -114 dBFS (~17 LSBs in 24-bit DMA, <0.07 LSB in 16-bit): 100% inaudible, defeats D3 zero-detect
+    private const float PilotAmp = 2.0e-6f; // -114 dBFS pilot keeps portcls out of D3 coma
     private const float Inv32768 = 1.0f / 32768.0f;
 
     private static readonly Guid CLSID_MMDeviceEnumerator = new("BCDE0395-E52F-467C-8E3D-C4579291692E");
@@ -45,14 +40,11 @@ internal static unsafe class WasapiMixer
     private static volatile bool _stopping;
     private static volatile bool _keepAliveWanted = true;
     private static volatile bool _deviceHealthy;
-    private static Action? _periodicTouchCallback;
 
     public static bool IsHealthy => _deviceHealthy && !_stopping;
 
-    public static void EnsureRunning(Action? periodicTouchCallback = null)
+    public static void EnsureRunning()
     {
-        if (periodicTouchCallback != null)
-            _periodicTouchCallback = periodicTouchCallback;
         if (_thread != null || _stopping)
             return;
 
@@ -157,7 +149,6 @@ internal static unsafe class WasapiMixer
         int activeCount = 0;
         double pilotPhase = 0.0;
         uint lastEndpointCheckTick = Win32.GetTickCount();
-        uint lastPageTouchTick = lastEndpointCheckTick;
 
         try
         {
@@ -176,14 +167,6 @@ internal static unsafe class WasapiMixer
                 bool userActive = Win32.GetUserIdleMilliseconds() < UserAwayPauseMs;
                 bool shouldStream = activeCount > 0 || (_keepAliveWanted && userActive);
 
-                // Periodically touch locked PCM pages (~every 3s) so OS working-set aging keeps hot PTEs
-                if (unchecked(nowTick - lastPageTouchTick) >= 3000u)
-                {
-                    lastPageTouchTick = nowTick;
-                    try { _periodicTouchCallback?.Invoke(); } catch { }
-                }
-
-                // Periodically check if default audio output endpoint changed (e.g. headphones/Bluetooth plugged in)
                 if (pEnum != IntPtr.Zero && pAudioClient != IntPtr.Zero && unchecked(nowTick - lastEndpointCheckTick) >= 1500u)
                 {
                     lastEndpointCheckTick = nowTick;
@@ -221,7 +204,6 @@ internal static unsafe class WasapiMixer
                     continue;
                 }
 
-                // Pause stream cleanly when user walks away (>15 min) or both sounds are set to None
                 if (!shouldStream)
                 {
                     if (clientStarted)
@@ -230,7 +212,8 @@ internal static unsafe class WasapiMixer
                         AudioClientReset(pAudioClient);
                         clientStarted = false;
                     }
-                    Win32.WaitForSingleObject(_wakeEvent, 400);
+                    uint idleWait = _keepAliveWanted ? 1000u : uint.MaxValue;
+                    Win32.WaitForSingleObject(_wakeEvent, idleWait);
                     continue;
                 }
 
@@ -281,7 +264,7 @@ internal static unsafe class WasapiMixer
             _deviceHealthy = false;
             ReleaseAllVoices(voices, ref activeCount);
             TearDownClient(ref pAudioClient, ref pRenderClient, ref clientStarted);
-            ComRelease(ref pEnum);
+            Win32.ComRelease(ref pEnum);
             if (hAudioEvent != IntPtr.Zero)
                 Win32.CloseHandle(hAudioEvent);
             if (hMmcss != IntPtr.Zero)
@@ -587,7 +570,7 @@ internal static unsafe class WasapiMixer
         {
             if (pMixFmt != IntPtr.Zero)
                 Win32.CoTaskMemFree(pMixFmt);
-            ComRelease(ref pDevice);
+            Win32.ComRelease(ref pDevice);
         }
     }
 
@@ -602,7 +585,7 @@ internal static unsafe class WasapiMixer
         }
         finally
         {
-            ComRelease(ref pDev);
+            Win32.ComRelease(ref pDev);
         }
     }
 
@@ -631,17 +614,8 @@ internal static unsafe class WasapiMixer
             try { AudioClientStop(pAudioClient); } catch { }
         }
         clientStarted = false;
-        ComRelease(ref pRenderClient);
-        ComRelease(ref pAudioClient);
-    }
-
-    private static void ComRelease(ref IntPtr pUnk)
-    {
-        IntPtr p = pUnk;
-        if (p == IntPtr.Zero) return;
-        pUnk = IntPtr.Zero;
-        var rel = (delegate* unmanaged[Stdcall]<IntPtr, uint>) (*(IntPtr**) p)[2];
-        rel(p);
+        Win32.ComRelease(ref pRenderClient);
+        Win32.ComRelease(ref pAudioClient);
     }
 
     private static int EnumGetDefaultAudioEndpoint(IntPtr pEnum, int dataFlow, int role, out IntPtr ppEndpoint)

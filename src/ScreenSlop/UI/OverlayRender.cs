@@ -47,38 +47,11 @@ public partial class OverlayWin
     private int HitCropHandle(int px, int py)
     {
         int t = HandleTolPx();
-        var pts = CropHandlePts(_sel);
+        var pts = AnnotUi.CropHandlePts(_sel);
         for (int i = 0; i < 8; i++)
             if (Math.Abs(px - pts[i].X) <= t && Math.Abs(py - pts[i].Y) <= t)
                 return i;
         return -1;
-    }
-
-    private static (int X, int Y)[] CropHandlePts(PxRect r)
-    {
-        int mx = r.X + r.W / 2, my = r.Y + r.H / 2;
-        return new[]
-        {
-            (r.X, r.Y), (mx, r.Y), (r.R, r.Y), (r.R, my),
-            (r.R, r.B), (mx, r.B), (r.X, r.B), (r.X, my)
-        };
-    }
-
-    private static PxRect ApplyCropResize(PxRect o, int dir, int px, int py)
-    {
-        int l = o.X, t = o.Y, r = o.R, b = o.B;
-        switch (dir)
-        {
-            case 0: l = px; t = py; break;
-            case 1: t = py; break;
-            case 2: r = px; t = py; break;
-            case 3: r = px; break;
-            case 4: r = px; b = py; break;
-            case 5: b = py; break;
-            case 6: l = px; b = py; break;
-            case 7: l = px; break;
-        }
-        return PxRect.FromPts(l, t, r, b);
     }
 
     private void UpdateHoverCursor(int px, int py)
@@ -164,7 +137,7 @@ public partial class OverlayWin
                 double hs = 3.8 * u;
                 var hPen = new Pen(AccentBrush, 1.3 * u);
                 hPen.Freeze();
-                foreach (var (hx, hy) in CropHandlePts(box))
+                foreach (var (hx, hy) in AnnotUi.CropHandlePts(box))
                 {
                     var hr = new Rect(hx / ws - hs, hy / ws - hs, hs * 2, hs * 2);
                     dc.DrawRectangle(Brushes.White, hPen, hr);

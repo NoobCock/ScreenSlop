@@ -14,29 +14,11 @@ namespace ScreenSlop;
 
 public partial class ScrollEditWin
 {
-    private static readonly Color[] Palette =
-    [
-        Color.FromRgb(229, 57, 53),
-        Color.FromRgb(251, 140, 0),
-        Color.FromRgb(253, 216, 53),
-        Color.FromRgb(67, 160, 71),
-        Color.FromRgb(0, 120, 212),
-        Color.FromRgb(142, 36, 170),
-        Color.FromRgb(255, 255, 255),
-        Color.FromRgb(24, 26, 31)
-    ];
-
-    private static readonly int[] StrokeSnaps = [1, 2, 4, 8, 12, 16, 20, 24];
-    private static readonly int[] MosBrushSnaps = [8, 16, 24, 36, 48, 64];
-    private static readonly int[] MosBlockSnaps = [4, 8, 12, 18, 24, 32];
-
     private static readonly SolidColorBrush DarkActiveBg = Frozen(Color.FromArgb(56, 76, 194, 255));
     private static readonly SolidColorBrush DarkAccentFg = Frozen(Color.FromRgb(76, 194, 255));
     private static readonly SolidColorBrush LightActiveBg = Frozen(Color.FromArgb(36, 0, 120, 212));
     private static readonly SolidColorBrush LightAccentFg = Frozen(Color.FromRgb(0, 120, 212));
 
-    private bool _syncingProp;
-    private bool _propUndoArmed;
     private bool _propLogicalOpen;
     private int _propAnimTok;
 
@@ -148,62 +130,13 @@ public partial class ScrollEditWin
             SetZoom(v / 100.0, null);
         };
 
-        WireSliderBox(SldStroke, TxtStroke, StrokeSnaps, 0.85, 1, 128, () => _strokeW, ApplyStrokeW);
-        WireSliderBox(SldMosBrush, TxtMosBrush, MosBrushSnaps, 1.6, 4, 200, () => _mosBrush, ApplyMosBrush);
-        WireSliderBox(SldMosBlock, TxtMosBlock, MosBlockSnaps, 1.1, 2, 128, () => _mosBlock, ApplyMosBlock);
+        AnnotUi.WireSnapPair(SldStroke, TxtStroke, AnnotUi.StrokeSnaps, 0.85, 1, 128, () => _strokeW, ApplyStrokeW, PushUndoIfActive);
+        AnnotUi.WireSnapPair(SldMosBrush, TxtMosBrush, AnnotUi.MosBrushSnaps, 1.6, 4, 200, () => _mosBrush, ApplyMosBrush, PushUndoIfActive);
+        AnnotUi.WireSnapPair(SldMosBlock, TxtMosBlock, AnnotUi.MosBlockSnaps, 1.1, 2, 128, () => _mosBlock, ApplyMosBlock, PushUndoIfActive);
 
         SyncPropInputs();
         BuildColorSwatches(animate: false);
         SyncUndoButtons();
-    }
-
-    private void WireSliderBox(Slider sld, TextBox box, int[] snaps, double tol, int minV, int maxV, Func<int> getter, Action<int> apply)
-    {
-        sld.PreviewMouseLeftButtonDown += (_, _) => _propUndoArmed = true;
-        sld.PreviewMouseLeftButtonUp += (_, _) => _propUndoArmed = false;
-        sld.ValueChanged += (_, e) =>
-        {
-            if (_syncingProp) return;
-            double raw = e.NewValue;
-            int snapped = (int) Math.Round(raw);
-            foreach (int sp in snaps)
-                if (Math.Abs(raw - sp) <= tol) { snapped = sp; break; }
-            snapped = Math.Clamp(snapped, (int) sld.Minimum, (int) sld.Maximum);
-
-            _syncingProp = true;
-            if (Math.Abs(sld.Value - snapped) > 0.001) sld.Value = snapped;
-            box.Text = snapped.ToString();
-            _syncingProp = false;
-
-            if (snapped != getter())
-            {
-                if (_propUndoArmed) { _propUndoArmed = false; PushUndoIfActive(); }
-                apply(snapped);
-            }
-        };
-
-        box.GotKeyboardFocus += (_, _) => { _propUndoArmed = true; box.SelectAll(); };
-        box.PreviewTextInput += (_, e) => e.Handled = string.IsNullOrEmpty(e.Text) || !e.Text.All(char.IsDigit);
-        box.TextChanged += (_, _) =>
-        {
-            if (_syncingProp || !int.TryParse(box.Text, out int p)) return;
-            int cl = Math.Clamp(p, minV, maxV);
-            _syncingProp = true;
-            sld.Value = Math.Clamp(cl, sld.Minimum, sld.Maximum);
-            _syncingProp = false;
-            if (cl != getter())
-            {
-                if (_propUndoArmed) { _propUndoArmed = false; PushUndoIfActive(); }
-                apply(cl);
-            }
-        };
-        box.LostKeyboardFocus += (_, _) =>
-        {
-            _propUndoArmed = false;
-            int cl = int.TryParse(box.Text, out int p) ? Math.Clamp(p, minV, maxV) : getter();
-            if (cl != getter()) apply(cl);
-            SyncPair(sld, box, cl);
-        };
     }
 
     private void PushUndoIfActive()
@@ -212,22 +145,14 @@ public partial class ScrollEditWin
             PushUndo();
     }
 
-    private void SyncPair(Slider sld, TextBox box, int val)
-    {
-        _syncingProp = true;
-        sld.Value = Math.Clamp(val, sld.Minimum, sld.Maximum);
-        box.Text = val.ToString();
-        _syncingProp = false;
-    }
-
     private bool IsNumBoxFocused()
         => TxtStroke.IsKeyboardFocusWithin || TxtMosBrush.IsKeyboardFocusWithin || TxtMosBlock.IsKeyboardFocusWithin;
 
     private void SyncPropInputs()
     {
-        SyncPair(SldStroke, TxtStroke, _strokeW);
-        SyncPair(SldMosBrush, TxtMosBrush, _mosBrush);
-        SyncPair(SldMosBlock, TxtMosBlock, _mosBlock);
+        AnnotUi.SyncPair(SldStroke, TxtStroke, _strokeW);
+        AnnotUi.SyncPair(SldMosBrush, TxtMosBrush, _mosBrush);
+        AnnotUi.SyncPair(SldMosBlock, TxtMosBlock, _mosBlock);
         LblFontSz.Text = _fontSz.ToString();
 
         double d = Math.Clamp(2.5 + _strokeW * 0.48, 3.0, 14.0);
@@ -577,7 +502,7 @@ public partial class ScrollEditWin
         Color accent = _isDark ? Color.FromRgb(76, 194, 255) : Color.FromRgb(0, 120, 212);
         ColorSwatches.Sync(
             PnlColors,
-            Palette,
+            AnnotUi.Palette,
             _curColor,
             accent,
             Color.FromArgb(100, 128, 128, 128),
@@ -867,35 +792,16 @@ public partial class ScrollEditWin
         CommitInlineText();
 
         var cfg = App.Inst.Config;
-        string defExt = cfg.DefaultExt;
-        DateTime now = DateTime.Now;
         var expRc = ActiveExportRect();
         var meta = _shot.BuildMeta(expRc.W, expRc.H, expRc);
-        string initDir = NameFmt.ResolveDirectory(cfg, now, isPreview: true, out _, meta);
-        string initName = NameFmt.ResolveFileName(cfg, now, cfg.AutoIncrement + 1, isPreview: true, out _, meta);
-        if (!initName.EndsWith(defExt, StringComparison.OrdinalIgnoreCase))
-            initName += defExt;
-
-        var dlg = new SaveFileDialog
-        {
-            Title = L.S("另存长图", "Save Scroll Capture As"),
-            InitialDirectory = Directory.Exists(initDir) ? initDir : (Directory.Exists(cfg.SaveDir) ? cfg.SaveDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
-            FileName = initName,
-            DefaultExt = defExt,
-            FilterIndex = Math.Clamp(cfg.ImgFormat, 0, 4) + 1,
-            Filter = L.S(
-                "PNG 无损图像 (*.png)|*.png|JPEG 图像 (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP 图像 (*.webp)|*.webp|AVIF 图像 (*.avif)|*.avif|BMP 位图 (*.bmp)|*.bmp",
-                "PNG Image (*.png)|*.png|JPEG Image (*.jpg;*.jpeg)|WebP Image (*.webp)|*.webp|AVIF Image (*.avif)|*.avif|BMP Bitmap (*.bmp)|*.bmp")
-        };
-
-        if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FileName))
+        string? path = AnnotUi.PickSavePath(this, cfg, meta, L.S("另存长图", "Save Scroll Capture As"));
+        if (string.IsNullOrWhiteSpace(path))
             return;
 
         UpdateShotExportAnchor();
         var shot = _shot;
         var rc = ActiveExportRect();
         var items = _items.ToList();
-        string path = dlg.FileName;
         Hide();
         await Exporter.SaveAsOutputAsync(shot, rc, items, path, cfg);
         Close();

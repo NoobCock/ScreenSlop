@@ -29,7 +29,7 @@ internal sealed partial class ShotToastWin
 
     private unsafe ToastItem SpawnItemFromRaw(
         int mode, RawBuf raw, int srcW, int srcH, int srcStride,
-        PxRect globalSrc, string savedPath, bool expectSavedFile, bool keepFullBmp, Win32.MONITORINFO mi)
+        PxRect globalSrc, bool keepFullBmp, Win32.MONITORINFO mi)
     {
         double monScale = 1.0;
         if (Win32.GetDpiForMonitor(_hMon, Win32.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX > 0)
@@ -75,24 +75,21 @@ internal sealed partial class ShotToastWin
             fitPxW = Math.Max(1, (int) Math.Round(maxInnerLongPx * (safeSrcW / (double) safeSrcH)));
         }
 
-        bool hasFile = expectSavedFile || (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath));
         int innerPxW = Math.Max(minFloorPx, fitPxW);
         int innerPxH = Math.Max(minFloorPx, fitPxH);
         int padPx = mode == 1 ? Math.Max(22, (int) Math.Ceiling(40.0 * safeScale)) : 0;
 
-        // Derive DIP sizes back from exact integer pixel dims so Image Stretch.Fill is 1:1 with zero rounding distortion
         double imgW = innerPxW / safeScale;
         double imgH = innerPxH / safeScale;
         double iosPad = padPx / safeScale;
 
-        // Share ref-counted unmanaged RawBuf with zero 16-33MB WIC BitmapSource duplication; only materialize on-demand if user triggers edit/sticker/copy!
         RawBuf? retainedRaw = keepFullBmp ? raw.AddRef() : null;
 
         BitmapSource? immediateGpuBmp = null;
         if (mode == 2)
-            immediateGpuBmp = BuildMirrorPaddedThumbFromPtr(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx: 0);
+            immediateGpuBmp = BuildThumb(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx: 0);
 
-        var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, borderDip, rimPadDip, hasFile,
+        var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, borderDip, rimPadDip,
             out var targetA, out var targetB, out var imgVis, out var brightenHost, out var brightenFx, out var borderBr);
 
         double cardW = mode == 1 ? imgW + frameDip : imgW;
@@ -112,7 +109,7 @@ internal sealed partial class ShotToastWin
             EnableClearType = false
         };
 
-        var item = new ToastItem(this, mode, anchor, bmp: null, globalSrc, savedPath, cardElem)
+        var item = new ToastItem(this, mode, anchor, bmp: null, globalSrc, "", cardElem)
         {
             RetainedRaw = retainedRaw,
             RawW = srcW,
@@ -143,7 +140,7 @@ internal sealed partial class ShotToastWin
             {
                 try
                 {
-                    return BuildMirrorPaddedThumbFromPtr(pinnedRaw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx);
+                    return BuildThumb(pinnedRaw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx);
                 }
                 finally
                 {
@@ -229,13 +226,10 @@ internal sealed partial class ShotToastWin
 
     private static FrameworkElement BuildCardVisual(
         int mode, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad,
-        double borderDip, double rimPadDip, bool hasFile,
+        double borderDip, double rimPadDip,
         out DependencyObject? targetA, out DependencyObject? targetB,
         out Image? imgVis, out UIElement? brightenHost, out BrightenEffect? brightenFx, out SolidColorBrush? borderBr)
     {
-        _ = hasFile;
-        string tip = ResolveClickTooltip();
-
         imgVis = null;
         brightenHost = null;
         brightenFx = null;
@@ -293,7 +287,6 @@ internal sealed partial class ShotToastWin
                 CornerRadius = new CornerRadius(outerRad),
                 Padding = new Thickness(rimPadDip),
                 Cursor = Cursors.Hand,
-                ToolTip = tip,
                 Child = innerHost
             };
         }
@@ -325,7 +318,6 @@ internal sealed partial class ShotToastWin
             var host = new Grid
             {
                 Cursor = Cursors.Hand,
-                ToolTip = tip,
                 SnapsToDevicePixels = false
             };
             host.Children.Add(imgRect);
@@ -385,8 +377,7 @@ internal sealed partial class ShotToastWin
         return spans;
     }
 
-    // Separable 2-pass Lanczos-3 downsampler/resampler + mirror gutter baker straight from unmanaged RawBuf
-    private static unsafe BitmapSource BuildMirrorPaddedThumbFromPtr(
+    private static unsafe BitmapSource BuildThumb(
         byte* sp, int srcW, int srcH, int srcStride, int innerW, int innerH, int fitW, int fitH, int padPx)
     {
         srcW = Math.Max(1, srcW);

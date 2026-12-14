@@ -8,12 +8,7 @@ using System.Windows.Media.Media3D;
 
 namespace ScreenSlop;
 
-// 260Hz hardware D3D9 17x17 spring-vortex deformable sticker sheet hosted directly on ShotToastWin's resident monitor surface:
-//   Phase 1 (Dragging): grabbed region leads cursor (tacky peel below threshold -> 1:1 full-screen follow above threshold),
-//                       trailing sheet lags & curls with vortex torque and lateral streamline pinch.
-//   Phase 2 (Settling): C1-continuous handoff (exact per-vertex position & velocity preserved) into underdamped traveling-wave
-//                       jelly expansion toward final sticker bounds, then zero-twitch uncloak of pre-rendered StickerWin.
-//   Phase 3 (Reverting): smooth spring return to the original toast card if released below threshold.
+// 17x17 spring-vortex mesh for toast-to-sticker peel & jelly settle
 internal sealed class StickerMesh
 {
     private const int Div = 16;
@@ -145,10 +140,10 @@ internal sealed class StickerMesh
         double dipW = pxW / ws;
         double dipH = pxH / ws;
         double pad = Math.Max(0, borderDip);
-        double vw = Math.Max(8.0, dipW - (pad > 0 ? (pad + 1.0) * 2.0 : 2.0));
-        double vh = Math.Max(8.0, dipH - (pad > 0 ? (pad + 1.0) * 2.0 : 2.0));
-        double outerRad = pad > 0 ? Math.Clamp(Math.Min(vw, vh) * 0.12 + pad * 0.75, 4.0, 11.0) : 2.0;
-        double innerRad = pad > 0 ? Math.Max(1.5, outerRad - pad - 0.5) : 1.5;
+        double ex = pad > 0 ? (pad + 1.0) * 2.0 : 2.0;
+        double vw = Math.Max(8.0, dipW - ex);
+        double vh = Math.Max(8.0, dipH - ex);
+        StickerWin.CalcCardRadii(vw, vh, pad, out double outerRad, out double innerRad);
 
         var img = new Image
         {
@@ -174,10 +169,8 @@ internal sealed class StickerMesh
             Padding = new Thickness(pad),
             BorderThickness = new Thickness(1),
             CornerRadius = new CornerRadius(outerRad),
-            Background = pad > 0 ? new SolidColorBrush(Color.FromRgb(252, 252, 254)) : Brushes.Transparent,
-            BorderBrush = pad > 0
-                ? new SolidColorBrush(Color.FromArgb(72, 0, 0, 0))
-                : new SolidColorBrush(Color.FromArgb(92, 132, 142, 158)),
+            Background = pad > 0 ? StickerWin.CardPadBgBrush : Brushes.Transparent,
+            BorderBrush = pad > 0 ? StickerWin.CardPadBorderBrush : StickerWin.CardFramelessBorderBrush,
             Child = inner
         };
 

@@ -16,11 +16,8 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE70F;" FontSize="16"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                <StackPanel>
-                    <TextBlock x:Name="LblEdit" Text="框选后进入原地标注" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="SubEdit" Text="关闭后框选松手立即执行下方自动输出动作" FontSize="12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
-                </StackPanel>
+                <TextBlock x:Name="LblEdit" Text="框选后进入原地标注" FontSize="14"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwEdit" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
         </Grid>

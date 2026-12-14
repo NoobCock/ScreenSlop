@@ -11,9 +11,7 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
 
     public Md3EmphasizedEase()
     {
-        // EasingFunctionBase defaults to EaseOut (1 - f(1 - t)), which flips asymmetric splines upside down.
-        // EaseIn forces WPF to pass normalizedTime straight into EaseInCore(t) untouched.
-        EasingMode = EasingMode.EaseIn;
+        EasingMode = EasingMode.EaseIn; // pass raw t straight to EaseInCore without 1-f(1-t) flip
     }
 
     private static Md3EmphasizedEase CreateFrozen()
@@ -27,9 +25,6 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
 
     protected override double EaseInCore(double t) => EvalEmphasized(t);
 
-    // Official MD3 Emphasized 2-segment path:
-    // [0, 1/6] -> [0, 0.4] via EmphasizedAccelerate cubic-bezier(0.3, 0.0, 0.8, 0.15)
-    // [1/6, 1] -> [0.4, 1] via EmphasizedDecelerate cubic-bezier(0.05, 0.7, 0.1, 1.0)
     public static double EvalEmphasized(double t)
     {
         if (t <= 0.0) return 0.0;
@@ -42,7 +37,6 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
         return 0.4 + 0.6 * EvalBezier((t - splitX) * 1.2, 0.05, 0.7, 0.1, 1.0);
     }
 
-    // Official MD3 Emphasized Accelerate: cubic-bezier(0.3, 0.0, 0.8, 0.15)
     public static double EvalAccel(double t)
     {
         if (t <= 0.0) return 0.0;
@@ -50,22 +44,11 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
         return EvalBezier(t, 0.3, 0.0, 0.8, 0.15);
     }
 
-    // Official MD3 Emphasized Decelerate: cubic-bezier(0.05, 0.7, 0.1, 1.0)
     public static double EvalDecel(double t)
     {
         if (t <= 0.0) return 0.0;
         if (t >= 1.0) return 1.0;
         return EvalBezier(t, 0.05, 0.7, 0.1, 1.0);
-    }
-
-    // Official MD3 Standard Decelerate: cubic-bezier(0.0, 0.0, 0.0, 1.0)
-    // Analytic exact solution: X(u) = u^3 => u = cbrt(t), Y(u) = 3u^2 - 2u^3
-    public static double EvalStdDecel(double t)
-    {
-        if (t <= 0.0) return 0.0;
-        if (t >= 1.0) return 1.0;
-        double u = Math.Cbrt(t);
-        return u * u * (3.0 - 2.0 * u);
     }
 
     public static double EvalBezier(double x, double x1, double y1, double x2, double y2)
@@ -153,27 +136,6 @@ public sealed class Md3DecelEase : EasingFunctionBase
     protected override Freezable CreateInstanceCore() => new Md3DecelEase();
 
     protected override double EaseInCore(double t) => Md3EmphasizedEase.EvalDecel(t);
-}
-
-public sealed class Md3StdDecelEase : EasingFunctionBase
-{
-    public static readonly Md3StdDecelEase Shared = CreateFrozen();
-
-    public Md3StdDecelEase()
-    {
-        EasingMode = EasingMode.EaseIn;
-    }
-
-    private static Md3StdDecelEase CreateFrozen()
-    {
-        var e = new Md3StdDecelEase();
-        e.Freeze();
-        return e;
-    }
-
-    protected override Freezable CreateInstanceCore() => new Md3StdDecelEase();
-
-    protected override double EaseInCore(double t) => Md3EmphasizedEase.EvalStdDecel(t);
 }
 
 internal static class Subpx

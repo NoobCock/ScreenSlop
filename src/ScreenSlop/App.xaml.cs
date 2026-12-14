@@ -2,21 +2,17 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
-using System.Runtime;
 using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
-using System.Windows.Media.Animation;
-using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
 namespace ScreenSlop;
 
-// Standalone static binding source so VS XAML Designer (WpfSurface.exe, where Application.Current != ScreenSlop.App)
-// never faceplants with InvalidCastException while parsing App.xaml style triggers.
+// Standalone static source so VS XAML Designer doesn't cast Application.Current to App and blow up
 public sealed class AnimGate : INotifyPropertyChanged
 {
     public static readonly AnimGate Shared = new();
@@ -36,7 +32,7 @@ public sealed class AnimGate : INotifyPropertyChanged
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
-public partial class App : Application, INotifyPropertyChanged
+public partial class App : Application
 {
     private const int MaxIdleOverlays = 1;
     private static readonly Uri FluentDarkUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml", UriKind.Absolute);
@@ -50,9 +46,6 @@ public partial class App : Application, INotifyPropertyChanged
     public (bool RegionOk, bool FullOk, bool ActiveOk) HkStatus { get; private set; } = (true, true, true);
     public bool Exiting { get; private set; }
     public bool IsDarkTheme { get; private set; } = true;
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-    public bool AnimUiEnabled => Config.AnimUi;
 
     internal Tray? TrayIcon { get; private set; }
 
@@ -70,10 +63,6 @@ public partial class App : Application, INotifyPropertyChanged
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
-        // Unlock WPF DoubleAnimation / Storyboard from hardcoded 60Hz cap to real monitor VSync (e.g. 120/165/240/260Hz)
-        Timeline.DesiredFrameRateProperty.OverrideMetadata(
-            typeof(Timeline),
-            new FrameworkPropertyMetadata(Win32.GetMaxDisplayRefreshHz()));
         SmoothScroll.Init();
         Config = Cfg.Load();
         AnimGate.Shared.Enabled = Config.AnimUi;
@@ -83,13 +72,9 @@ public partial class App : Application, INotifyPropertyChanged
         SystemEvents.UserPreferenceChanged += OnSysPrefChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
-        // Dedicated hidden 0x0 visual-less Win32 host owns Tray, Hotkeys, WakeMsg, and WM_DISPLAYCHANGE:
-        // zero D3D swapchain, zero EnsureHandle() corruption on MainWindow!
         CreateMsgHost();
         TrayIcon = new Tray(MsgHwnd);
         RefreshHotkeys();
-
-        // Preload configured SFX into VirtualLock RAM & start continuous D0 WASAPI mixer so captures always fire in <10ms
         Sfx.SyncActiveSpecs(Config.SfxShutter, Config.SfxDone);
 
         _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
@@ -195,21 +180,16 @@ public partial class App : Application, INotifyPropertyChanged
             return;
         }
 
-        // Release idle full-screen D3D9 swapchains + GDI/VirtualAlloc capture buffers back to Windows
         while (_idleOverlays.Count > 0)
             _idleOverlays.Pop().ForceClose();
         ShotToastWin.TrimIdle();
         Shot.TrimIdle();
         Sfx.TrimIdle(Config.SfxShutter, Config.SfxDone);
 
-        // Flush WPF/WIC/D3D9 finalizable handles off the STA UI thread so dead native buffers actually return to Windows
         _ = Task.Run(() =>
         {
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
             GC.WaitForPendingFinalizers();
-            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
-            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         });
     }
 
@@ -241,10 +221,7 @@ public partial class App : Application, INotifyPropertyChanged
     }
 
     public void NotifyAnimChanged()
-    {
-        AnimGate.Shared.Enabled = Config.AnimUi;
-        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AnimUiEnabled)));
-    }
+        => AnimGate.Shared.Enabled = Config.AnimUi;
 
     public void ApplyCaptureExclusion()
     {
@@ -438,52 +415,7 @@ public partial class App : Application, INotifyPropertyChanged
         }
     }
 
-    public void ReopenInEditor(BitmapSource croppedBmp, PxRect globalRc)
-    {
-        if (_spawning) return;
-        _spawning = true;
-        try
-        {
-            int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
-            int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
-            int vw = Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN));
-            int vh = Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN));
-
-            bool fitsDesktop = globalRc.X >= vx && globalRc.Y >= vy &&
-                               globalRc.R <= vx + vw && globalRc.B <= vy + vh &&
-                               croppedBmp.PixelWidth <= vw && croppedBmp.PixelHeight <= vh;
-            if (!fitsDesktop)
-            {
-                ScrollEditWin.OpenFromBitmap(croppedBmp, globalRc);
-                return;
-            }
-
-            var excludeSnap = new HashSet<IntPtr>();
-            foreach (var activeOv in _overlayStack)
-                if (activeOv.Hwnd != IntPtr.Zero) excludeSnap.Add(activeOv.Hwnd);
-            foreach (var idleOv in _idleOverlays)
-                if (idleOv.Hwnd != IntPtr.Zero) excludeSnap.Add(idleOv.Hwnd);
-            ShotToastWin.CollectSnapInfo(excludeSnap, null, 0, 0);
-            StickerWin.CollectSnapInfo(excludeSnap, null, 0, 0);
-
-            var nextOv = RentOverlay();
-            if (nextOv.Hwnd != IntPtr.Zero)
-                excludeSnap.Add(nextOv.Hwnd);
-
-            var shot = Shot.Capture(excludeSnap);
-            var localRc = new PxRect(globalRc.X - shot.Vx, globalRc.Y - shot.Vy, globalRc.W, globalRc.H).Clamp(shot.W, shot.H);
-            shot.BlitCropped(croppedBmp, localRc);
-
-            _overlayStack.Add(nextOv);
-            nextOv.Engage(shot, () => PopOverlay(nextOv, shot), localRc);
-        }
-        finally
-        {
-            _spawning = false;
-        }
-    }
-
-    // mode: 0 = stackable interactive region/window, 1 = direct fullscreen, 2 = direct active window
+    // mode: 0 = region/window, 1 = direct fullscreen, 2 = direct active window
     public async Task TriggerCaptureAsync(int mode, bool fromPanel)
     {
         if (!fromPanel && mode is 1 or 2)

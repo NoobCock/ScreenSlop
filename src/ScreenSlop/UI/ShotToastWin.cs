@@ -42,20 +42,6 @@ internal sealed partial class ShotToastWin
         };
     }
 
-    public static void WarmUpPool()
-    {
-        var disp = Application.Current?.Dispatcher;
-        if (disp == null) return;
-        if (!disp.CheckAccess()) { disp.BeginInvoke(WarmUpPool); return; }
-
-        IntPtr primary = Win32.MonitorFromPoint(new Win32.POINT { X = 0, Y = 0 }, Win32.MONITOR_DEFAULTTONEAREST);
-        if (primary == IntPtr.Zero || Hosts.ContainsKey(primary)) return;
-
-        var host = new ShotToastWin(primary);
-        host.EnsureHwnd();
-        Hosts[primary] = host;
-    }
-
     public static bool HasActiveItems
     {
         get
@@ -87,12 +73,6 @@ internal sealed partial class ShotToastWin
         foreach (var h in Hosts.Values)
             h.DestroyHost();
         Hosts.Clear();
-    }
-
-    public static void DismissAllImmediate()
-    {
-        foreach (var h in Hosts.Values)
-            h.ClearAllImmediate();
     }
 
     public static void SyncCaptureAffinity(bool exclude)
@@ -147,9 +127,9 @@ internal sealed partial class ShotToastWin
         }
     }
 
-    internal static unsafe ToastItem? ShowToastFromRaw(
+    internal static ToastItem? ShowToastFromRaw(
         int mode, RawBuf raw, int srcW, int srcH, int srcStride,
-        PxRect globalRc, string savedPath, bool expectSavedFile, bool keepFullBmp, NameFmt.CaptureMeta? meta = null)
+        PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta = null)
     {
         if (mode is not (1 or 2) || globalRc.Empty) return null;
 
@@ -157,16 +137,16 @@ internal sealed partial class ShotToastWin
         if (disp == null) return null;
 
         if (disp.CheckAccess())
-            return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, savedPath, expectSavedFile, keepFullBmp, meta);
+            return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta);
 
         ToastItem? created = null;
-        disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, savedPath, expectSavedFile, keepFullBmp, meta));
+        disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta));
         return created;
     }
 
     private static ToastItem? ShowRawCore(
         int mode, RawBuf raw, int srcW, int srcH, int srcStride,
-        PxRect globalRc, string savedPath, bool expectSavedFile, bool keepFullBmp, NameFmt.CaptureMeta? meta)
+        PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta)
     {
         var pt = new Win32.POINT
         {
@@ -184,7 +164,7 @@ internal sealed partial class ShotToastWin
             Hosts[hMon] = host;
         }
         host.EnsureHwnd();
-        var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, savedPath, expectSavedFile, keepFullBmp, mi);
+        var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, mi);
         if (created != null) created.Meta = meta;
         return created;
     }
@@ -207,25 +187,6 @@ internal sealed partial class ShotToastWin
         _hwnd = IntPtr.Zero;
         _origWndProc = IntPtr.Zero;
         _subProcDel = null;
-    }
-
-    private void ClearAllImmediate()
-    {
-        _hitTimer?.Stop();
-        _hoveredAnchor = -1;
-        foreach (var m in _settlingMeshes.ToArray())
-            m.FinishOrAbortImmediate(revealSticker: true);
-        _settlingMeshes.Clear();
-        foreach (var it in _items)
-        {
-            it.Closing = true;
-            it.DwellTimer?.Stop();
-            if (it.Card.IsMouseCaptured) it.Card.ReleaseMouseCapture();
-            it.ReleaseVisualRefs();
-        }
-        _items.Clear();
-        _root.Children.Clear();
-        ParkHostIfEmpty();
     }
 
     private void EnsureHwnd()
@@ -318,16 +279,8 @@ internal sealed partial class ShotToastWin
         }
     }
 
-    private unsafe IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        IntPtr res = Win32.CallWindowProcW(_origWndProc, hwnd, msg, wParam, lParam);
-        if (msg == Win32.WM_STYLECHANGING && wParam.ToInt64() == Win32.GWL_EXSTYLE && lParam != IntPtr.Zero)
-        {
-            var ss = (Win32.STYLESTRUCT*) lParam;
-            ss->styleNew |= (uint) Win32.WS_EX_LAYERED;
-        }
-        return res;
-    }
+    private IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+        => Win32.KeepLayeredWndProc(_origWndProc, hwnd, msg, wParam, lParam);
 
     private IntPtr ToastWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {

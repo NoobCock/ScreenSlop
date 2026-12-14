@@ -45,7 +45,6 @@ public partial class MainWindow : Window
         SetNavCollapsed(_navCollapsed, animate: false);
     }
 
-    public void RefreshHotkeys() => App.Inst.RefreshHotkeys();
     public void SyncHotkeyBadges() => HotkeySettings.SyncHotkeyBadges();
     public void OnDisplayMetricsChanged() => GeneralSettings.OnDisplayMetricsChanged();
     public void SyncGestureExternalText(int gestureIdx, string path) => GeneralSettings.SyncGestureExternalText(gestureIdx, path);

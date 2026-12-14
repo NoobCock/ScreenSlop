@@ -3,8 +3,6 @@ using System.Runtime.InteropServices;
 
 namespace ScreenSlop;
 
-// Zero-copy image encoders: WIC COM for PNG/JPEG, libwebp.dll (364KB) for WebP, avif.dll (4.5MB libavif+aom) for AVIF, raw C# for BMP.
-// Native codec DLLs are lazy-loaded only on first WebP/AVIF save, so PNG/JPG/BMP users pay 0 KB native codec RAM.
 internal static unsafe class Codec
 {
     public static byte[] Encode(RawBuf raw, int w, int h, int stride, string ext, int quality)
@@ -94,32 +92,19 @@ internal static unsafe class Codec
         public ulong pad2;
     }
 
-    [DllImport("ole32.dll")] private static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
-    [DllImport("ole32.dll")] private static extern int CoCreateInstance(in Guid rclsid, IntPtr pUnkOuter, uint dwClsContext, in Guid riid, out IntPtr ppv);
-    [DllImport("ole32.dll")] private static extern int CreateStreamOnHGlobal(IntPtr hGlobal, bool fDeleteOnRelease, out IntPtr ppstm);
-    [DllImport("ole32.dll")] private static extern int GetHGlobalFromStream(IntPtr pstm, out IntPtr phglobal);
-
-    private static void ComRelease(ref IntPtr p)
-    {
-        if (p != IntPtr.Zero)
-        {
-            ((delegate* unmanaged[Stdcall]<IntPtr, uint>) (*(IntPtr**) p)[2])(p);
-            p = IntPtr.Zero;
-        }
-    }
-
     private static byte[] EncodeWic(byte* bgra, int w, int h, int stride, bool isJpeg, int quality)
     {
-        // ThreadPool threads may not have COM initialized yet; ignore RPC_E_CHANGED_MODE if already STA
-        _ = CoInitializeEx(IntPtr.Zero, 0 /* COINIT_MULTITHREADED */);
+        _ = Win32.CoInitializeEx(IntPtr.Zero, 0);
 
         IntPtr factory = IntPtr.Zero, stream = IntPtr.Zero, encoder = IntPtr.Zero, frame = IntPtr.Zero, props = IntPtr.Zero;
         try
         {
-            int hr = CoCreateInstance(CLSID_WICImagingFactory, IntPtr.Zero, 1, IID_IWICImagingFactory, out factory);
+            Guid clsid = CLSID_WICImagingFactory;
+            Guid iid = IID_IWICImagingFactory;
+            int hr = Win32.CoCreateInstance(ref clsid, IntPtr.Zero, 1, ref iid, out factory);
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
 
-            hr = CreateStreamOnHGlobal(IntPtr.Zero, true, out stream);
+            hr = Win32.CreateStreamOnHGlobal(IntPtr.Zero, true, out stream);
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
 
             Guid container = isJpeg ? GUID_ContainerFormatJpeg : GUID_ContainerFormatPng;
@@ -202,7 +187,7 @@ internal static unsafe class Codec
             hr = ((delegate* unmanaged[Stdcall]<IntPtr, long, uint, ulong*, int>) (*(IntPtr**) stream)[5])(stream, 0, 1, &written);
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
 
-            hr = GetHGlobalFromStream(stream, out IntPtr hGlob);
+            hr = Win32.GetHGlobalFromStream(stream, out IntPtr hGlob);
             if (hr < 0) Marshal.ThrowExceptionForHR(hr);
 
             IntPtr pData = Win32.GlobalLock(hGlob);
@@ -220,11 +205,11 @@ internal static unsafe class Codec
         }
         finally
         {
-            ComRelease(ref props);
-            ComRelease(ref frame);
-            ComRelease(ref encoder);
-            ComRelease(ref stream);
-            ComRelease(ref factory);
+            Win32.ComRelease(ref props);
+            Win32.ComRelease(ref frame);
+            Win32.ComRelease(ref encoder);
+            Win32.ComRelease(ref stream);
+            Win32.ComRelease(ref factory);
         }
     }
 

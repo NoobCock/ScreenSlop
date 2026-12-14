@@ -1,7 +1,5 @@
 using System;
 using System.Globalization;
-using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -12,7 +10,6 @@ using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
-using Microsoft.Win32;
 
 namespace ScreenSlop;
 
@@ -29,7 +26,7 @@ internal sealed partial class StickerWin
 
     private static readonly BackEase IslandOvershootEase = CreateFrozenBackEase();
 
-    private Rectangle _hoverBridge = null!;
+    private Rectangle _hoverGap = null!;
     private Canvas _islandDock = null!;
     private FloatingIsland _islClose = null!;
     private FloatingIsland _islPin = null!;
@@ -68,16 +65,15 @@ internal sealed partial class StickerWin
     {
         var icons = Application.Current?.TryFindResource("FluentIcons") as FontFamily ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
-        // Invisible alpha=1 hover bridge (ONLY active when islands are open so moving across the 8px gap never drops hover)
-        _hoverBridge = new Rectangle
+        _hoverGap = new Rectangle
         {
             Width = 20,
             Height = 108,
             Fill = new SolidColorBrush(Color.FromArgb(1, 0, 0, 0)),
             Visibility = Visibility.Collapsed
         };
-        _hoverBridge.MouseEnter += (_, _) => NotifyHoverActivity();
-        _hoverBridge.MouseLeave += (_, _) => ScheduleHoverCheck();
+        _hoverGap.MouseEnter += (_, _) => NotifyHoverActivity();
+        _hoverGap.MouseLeave += (_, _) => ScheduleHoverCheck();
 
         _islandDock = new Canvas
         {
@@ -99,12 +95,11 @@ internal sealed partial class StickerWin
             _islandDock.Children.Add(_islands[i].Button);
         }
 
-        // Keep islands BEHIND _cardUnit in Z-order so they physically emerge from behind the sticker's outer edge!
-        Panel.SetZIndex(_hoverBridge, 1);
+        Panel.SetZIndex(_hoverGap, 1);
         Panel.SetZIndex(_islandDock, 2);
         Panel.SetZIndex(_cardUnit, 5);
 
-        _stage.Children.Add(_hoverBridge);
+        _stage.Children.Add(_hoverGap);
         _stage.Children.Add(_islandDock);
 
         SyncIslandStateVisuals();
@@ -240,11 +235,12 @@ internal sealed partial class StickerWin
         Canvas.SetLeft(_islandDock, dockX);
         Canvas.SetTop(_islandDock, dockY);
 
-        double bridgeX = placeRight ? (cardLeftDip + cardW - 2.0) : (dockX + islW - 4.0);
-        Canvas.SetLeft(_hoverBridge, bridgeX);
-        Canvas.SetTop(_hoverBridge, cardTopDip);
-        _hoverBridge.Width = gap + 8.0;
-        _hoverBridge.Height = Math.Max(104.0, Math.Min(_cardUnit.Height, 112.0));
+        double gapX = placeRight ? (cardLeftDip + cardW - 2.0) : (dockX + islW - 4.0);
+        Canvas.SetLeft(_hoverGap, gapX);
+        Canvas.SetTop(_hoverGap, cardTopDip);
+        _hoverGap.Width = gap + 8.0;
+        _hoverGap.Height = Math.Max(104.0, Math.Min(_cardUnit.Height, 112.0));
+        _host?.MarkLayoutDirty();
 
         if (prevOnRight != placeRight && _islandsOpen && !_closing)
         {
@@ -285,7 +281,7 @@ internal sealed partial class StickerWin
     private bool IsPointerOverStickerOrIslands()
     {
         if (IsCursorInInteractiveBounds()) return true;
-        if (_cardUnit.IsMouseOver || _hoverBridge.IsMouseOver) return true;
+        if (_cardUnit.IsMouseOver || _hoverGap.IsMouseOver) return true;
         foreach (var isl in _islands)
             if (isl.Button.IsMouseOver) return true;
         return false;
@@ -295,6 +291,7 @@ internal sealed partial class StickerWin
     {
         if (_islandsOpen == open && !immediate) return;
         _islandsOpen = open;
+        _host?.MarkLayoutDirty();
         int tok = ++_islandAnimTok;
 
         double tuckedX = _islandsOnRight ? -26.0 : 26.0;
@@ -302,7 +299,7 @@ internal sealed partial class StickerWin
 
         if (open)
         {
-            _hoverBridge.Visibility = Visibility.Visible;
+            _hoverGap.Visibility = Visibility.Visible;
             _islandDock.Visibility = Visibility.Visible;
 
             for (int i = 0; i < _islands.Length; i++)
@@ -360,7 +357,7 @@ internal sealed partial class StickerWin
         }
         else
         {
-            _hoverBridge.Visibility = Visibility.Collapsed;
+            _hoverGap.Visibility = Visibility.Collapsed;
 
             for (int i = 0; i < _islands.Length; i++)
             {
@@ -492,40 +489,21 @@ internal sealed partial class StickerWin
     {
         CloseContextMenu();
         var cfg = App.Inst.Config;
-        string defExt = cfg.DefaultExt;
-        DateTime now = DateTime.Now;
         var cropped = ExtractVisibleCroppedBitmap();
         var effMeta = _meta is { } m
             ? m with { Width = cropped.PixelWidth, Height = cropped.PixelHeight }
             : new NameFmt.CaptureMeta(cropped.PixelWidth, cropped.PixelHeight, "", "");
 
-        string initDir = NameFmt.ResolveDirectory(cfg, now, isPreview: true, out _, effMeta);
-        string initName = NameFmt.ResolveFileName(cfg, now, cfg.AutoIncrement + 1, isPreview: true, out _, effMeta);
-        if (!initName.EndsWith(defExt, StringComparison.OrdinalIgnoreCase))
-            initName += defExt;
-
         bool wasTop = _pinTop;
         if (wasTop && Hwnd != IntPtr.Zero)
             Win32.SetWindowPos(Hwnd, Win32.HWND_NOTOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
 
-        var dlg = new SaveFileDialog
-        {
-            Title = L.S("另存磁贴图像", "Save Sticker As"),
-            InitialDirectory = Directory.Exists(initDir) ? initDir : (Directory.Exists(cfg.SaveDir) ? cfg.SaveDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
-            FileName = initName,
-            DefaultExt = defExt,
-            FilterIndex = Math.Clamp(cfg.ImgFormat, 0, 4) + 1,
-            Filter = L.S(
-                "PNG 无损图像 (*.png)|*.png|JPEG 图像 (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP 图像 (*.webp)|*.webp|AVIF 图像 (*.avif)|*.avif|BMP 位图 (*.bmp)|*.bmp",
-                "PNG Image (*.png)|*.png|JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP Image (*.webp)|*.webp|AVIF Image (*.avif)|*.avif|BMP Bitmap (*.bmp)|*.bmp")
-        };
-
-        bool ok = dlg.ShowDialog(_host) == true && !string.IsNullOrWhiteSpace(dlg.FileName);
+        string? path = AnnotUi.PickSavePath(_host, cfg, effMeta, L.S("另存磁贴图像", "Save Sticker As"));
         if (wasTop && Hwnd != IntPtr.Zero)
             Win32.SetWindowPos(Hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
 
-        if (ok)
-            await Exporter.SaveBitmapToPathAsync(cropped, dlg.FileName, cfg);
+        if (!string.IsNullOrWhiteSpace(path))
+            await Exporter.SaveBitmapToPathAsync(cropped, path, cfg);
     }
 
     private void SyncIslandStateVisuals()

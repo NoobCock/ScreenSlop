@@ -56,11 +56,8 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8AB;" FontSize="16"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                <StackPanel>
-                    <TextBlock x:Name="LblAnimUi" Text="主面板界面动画" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="SubAnimUi" Text="包含分页切换、侧栏滑块、导航折叠与开关过渡动画" FontSize="12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
-                </StackPanel>
+                <TextBlock x:Name="LblAnimUi" Text="主面板界面动画" FontSize="14"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwAnimUi" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
         </Grid>
@@ -76,11 +73,8 @@
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" FontSize="16"
                            Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,14,0" />
-                <StackPanel>
-                    <TextBlock x:Name="LblAnimOverlay" Text="截屏界面动画" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                    <TextBlock x:Name="SubAnimOverlay" Text="包含跨窗口自动吸附过渡与浮动工具栏淡入动画" FontSize="12"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
-                </StackPanel>
+                <TextBlock x:Name="LblAnimOverlay" Text="截屏界面动画" FontSize="14"
+                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
             </StackPanel>
             <CheckBox x:Name="SwAnimOverlay" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
         </Grid>

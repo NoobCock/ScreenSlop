@@ -16,56 +16,6 @@ namespace ScreenSlop;
 
 internal sealed partial class ShotToastWin
 {
-    public static void RefreshActiveTooltips()
-    {
-        string tip = ResolveClickTooltip();
-        foreach (var h in Hosts.Values)
-        {
-            foreach (var it in h._items)
-                it.Card.ToolTip = tip;
-        }
-    }
-
-    internal static string ActionShortName(ToastAct act) => act switch
-    {
-        ToastAct.Dismiss => L.S("关闭", "Dismiss"),
-        ToastAct.PinSticker => L.S("磁贴", "Sticker"),
-        ToastAct.BuiltInEditor => L.S("内置编辑", "Built-in Editor"),
-        ToastAct.DefaultViewer => L.S("查看器", "Viewer"),
-        ToastAct.ShowInFolder => L.S("定位目录", "Folder"),
-        ToastAct.ExternalProgram => L.S("外置程序", "External App"),
-        ToastAct.CopyImage => L.S("复制", "Copy"),
-        ToastAct.QuickSave => L.S("快速保存", "Quick Save"),
-        ToastAct.SaveAs => L.S("另存为", "Save As"),
-        _ => ""
-    };
-
-    private static string ResolveClickTooltip()
-    {
-        var cfg = App.TryInst?.Config;
-        if (cfg == null) return "";
-
-        string[] gNames =
-        [
-            L.S("左键", "L-Click"),
-            L.S("右键", "R-Click"),
-            L.S("中键", "M-Click"),
-            L.S("上拉", "Pull Up"),
-            L.S("下拉", "Pull Down"),
-            L.S("左拉", "Pull Left"),
-            L.S("右拉", "Pull Right")
-        ];
-
-        var parts = new List<string>(7);
-        for (int i = 0; i < 7; i++)
-        {
-            var act = cfg.GetGestureAct(i);
-            if (act == ToastAct.None) continue;
-            parts.Add($"{gNames[i]}: {ActionShortName(act)}");
-        }
-        return parts.Count > 0 ? string.Join("  |  ", parts) : L.S("预览卡片", "Preview Card");
-    }
-
     private void EnsureHitTimerRunning()
     {
         if (_hitTimer == null)
@@ -751,33 +701,14 @@ internal sealed partial class ShotToastWin
                 }
                 SnapBackPullTransforms(item, fast: true);
 
-                string defExt = cfg.DefaultExt;
-                DateTime now = DateTime.Now;
                 var meta = item.Meta ?? new NameFmt.CaptureMeta(bmp.PixelWidth, bmp.PixelHeight, "", "");
-                string initDir = NameFmt.ResolveDirectory(cfg, now, isPreview: true, out _, meta);
-                string initName = NameFmt.ResolveFileName(cfg, now, cfg.AutoIncrement + 1, isPreview: true, out _, meta);
-                if (!initName.EndsWith(defExt, StringComparison.OrdinalIgnoreCase))
-                    initName += defExt;
-
-                var dlg = new SaveFileDialog
-                {
-                    Title = L.S("另存截屏", "Save Screenshot As"),
-                    InitialDirectory = Directory.Exists(initDir) ? initDir : (Directory.Exists(cfg.SaveDir) ? cfg.SaveDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
-                    FileName = initName,
-                    DefaultExt = defExt,
-                    FilterIndex = Math.Clamp(cfg.ImgFormat, 0, 4) + 1,
-                    Filter = L.S(
-                        "PNG 无损图像 (*.png)|*.png|JPEG 图像 (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP 图像 (*.webp)|*.webp|AVIF 图像 (*.avif)|*.avif|BMP 位图 (*.bmp)|*.bmp",
-                        "PNG Image (*.png)|*.png|JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP Image (*.webp)|*.webp|AVIF Image (*.avif)|*.avif|BMP Bitmap (*.bmp)|*.bmp")
-                };
-
-                if (dlg.ShowDialog() != true || string.IsNullOrWhiteSpace(dlg.FileName))
+                string? chosen = AnnotUi.PickSavePath(null, cfg, meta, L.S("另存截屏", "Save Screenshot As"));
+                if (string.IsNullOrWhiteSpace(chosen))
                 {
                     ArmItemDwell(item, 2200);
                     return;
                 }
 
-                string chosen = dlg.FileName;
                 BeginDismissItem(item, fast: true);
                 string saved = await Exporter.SaveBitmapToPathAsync(bmp, chosen, cfg);
                 if (!string.IsNullOrEmpty(saved))
@@ -814,9 +745,6 @@ internal sealed partial class ShotToastWin
                 if (act == ToastAct.ExternalProgram)
                 {
                     extExe = cfg.GetGestureExt(gestureIdx);
-                    if (string.IsNullOrEmpty(extExe) || !File.Exists(extExe))
-                        extExe = (cfg.ExternalEditorPath ?? "").Trim().Trim('"');
-
                     if (string.IsNullOrEmpty(extExe) || !File.Exists(extExe))
                     {
                         SnapBackPullTransforms(item, fast: true);

@@ -153,21 +153,8 @@ public partial class GeneralPage : SettingsPage
                 if (_syncingShotOpts) return;
                 int sel = Math.Clamp(cmb.SelectedIndex, 0, ActionOrder.Length - 1);
                 ToastAct chosen = ActionOrder[sel];
-                SaveUi(c =>
-                {
-                    c.SetGestureAct(idx, chosen);
-                    if (chosen == ToastAct.ExternalProgram &&
-                        string.IsNullOrWhiteSpace(c.GetGestureExt(idx)) &&
-                        !string.IsNullOrWhiteSpace(c.ExternalEditorPath))
-                    {
-                        c.SetGestureExt(idx, c.ExternalEditorPath);
-                        _syncingShotOpts = true;
-                        extBox.Text = c.GetGestureExt(idx);
-                        _syncingShotOpts = false;
-                    }
-                });
+                SaveUi(c => c.SetGestureAct(idx, chosen));
                 Owner.SetSectionOpen(extWrap, chosen == ToastAct.ExternalProgram, animate: true);
-                ShotToastWin.RefreshActiveTooltips();
             };
 
             extBox.TextChanged += (_, _) =>
@@ -220,9 +207,7 @@ public partial class GeneralPage : SettingsPage
         ItmThemeLight.Content = L.S("浅色", "Light");
         ItmThemeDark.Content = L.S("深色", "Dark");
         LblAnimUi.Text = L.S("主面板界面动画", "Panel UI Animations");
-        SubAnimUi.Text = L.S("包含分页切换、侧栏滑块、导航折叠与开关过渡动画", "Page transitions, sidebar indicator, collapse, and control animations");
         LblAnimOverlay.Text = L.S("截屏界面动画", "Capture Overlay Animations");
-        SubAnimOverlay.Text = L.S("包含跨窗口自动吸附过渡与浮动工具栏淡入动画", "Window auto-snap glide and floating toolbar fade-in");
         LblShotAnim.Text = L.S("截屏完成动画模式", "Post-Capture Animation");
         LblShotPos.Text = L.S("弹出目标位置", "Target Position");
         ItmPosBL.Content = L.S("左下", "Bottom-Left");
@@ -247,8 +232,6 @@ public partial class GeneralPage : SettingsPage
             for (int a = 0; a < ActionOrder.Length; a++)
                 g.ActionItems[a].Content = ActionTitle(ActionOrder[a]);
         }
-
-        ShotToastWin.RefreshActiveTooltips();
     }
 
     internal void Init(Cfg c)

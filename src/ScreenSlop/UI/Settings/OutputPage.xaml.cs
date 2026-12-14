@@ -21,7 +21,6 @@ public partial class OutputPage : SettingsPage
     {
         HdrOutput.Text = L.S("输出与保存", "Output & Save");
         LblEdit.Text = L.S("框选后进入原地标注", "Annotate After Selection");
-        SubEdit.Text = L.S("关闭后框选松手立即执行下方自动输出动作", "When off, releasing selection outputs immediately");
         LblAutoCopy.Text = L.S("完成或直接输出时复制到剪贴板", "Copy to Clipboard on Finish");
         LblAutoSave.Text = L.S("完成或直接输出时自动保存到默认目录", "Auto-Save to Default Folder on Finish");
         LblImgFormat.Text = L.S("输出图片格式", "Image Format");

@@ -21,7 +21,6 @@ internal static class Win32
     public const uint SRCCOPY = 0x00CC0020;
     public const uint CAPTUREBLT = 0x40000000;
 
-    public const int VREFRESH = 116;
     public const int DWMWA_NCRENDERING_POLICY = 2;
     public const int DWMNCRP_DISABLED = 1;
     public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
@@ -36,7 +35,6 @@ internal static class Win32
     public const uint PW_RENDERFULLCONTENT = 0x00000002;
     public const int WAVE_MAPPER = -1;
     public const uint WHDR_DONE = 0x00000001;
-    public const uint CALLBACK_EVENT = 0x00050000;
 
     public const uint MEM_COMMIT = 0x1000;
     public const uint MEM_RESERVE = 0x2000;
@@ -109,9 +107,6 @@ internal static class Win32
     public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
 
-    public const int SW_HIDE = 0;
-    public const int SW_SHOW = 5;
-
     public const int WM_NULL = 0x0000;
     public const int WM_ERASEBKGND = 0x0014;
     public const int WM_MOUSEACTIVATE = 0x0021;
@@ -131,7 +126,6 @@ internal static class Win32
     public const int WM_RBUTTONDOWN = 0x0204;
     public const int WM_RBUTTONUP = 0x0205;
     public const int WM_MBUTTONDOWN = 0x0207;
-    public const int WM_MOUSEWHEEL = 0x020A;
     public const int WM_DPICHANGED = 0x02E0;
     public const int WM_HOTKEY = 0x0312;
     public const int WM_TRAY = 0x802A;
@@ -201,17 +195,6 @@ internal static class Win32
         public RECT rcMonitor;
         public RECT rcWork;
         public uint dwFlags;
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Auto)]
-    public struct MONITORINFOEX
-    {
-        public int cbSize;
-        public RECT rcMonitor;
-        public RECT rcWork;
-        public uint dwFlags;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
-        public string szDevice;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -361,7 +344,6 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern IntPtr SetFocus(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr hWnd);
-    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
     [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int RegisterWindowMessage(string lpString);
@@ -389,7 +371,6 @@ internal static class Win32
     [DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
     [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
-    [DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFOEX lpmi);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
     [DllImport("user32.dll")] public static extern IntPtr MonitorFromPoint(POINT pt, uint dwFlags);
     [DllImport("user32.dll")] public static extern IntPtr CreateIconIndirect(ref ICONINFO piconinfo);
@@ -433,22 +414,21 @@ internal static class Win32
     [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObject);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateEvent(IntPtr lpEventAttributes, bool bManualReset, bool bInitialState, string? lpName);
     [DllImport("kernel32.dll")] public static extern bool SetEvent(IntPtr hEvent);
-    [DllImport("kernel32.dll")] public static extern bool ResetEvent(IntPtr hEvent);
     [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
     [DllImport("kernel32.dll")] public static extern unsafe uint WaitForMultipleObjects(uint nCount, IntPtr* lpHandles, bool bWaitAll, uint dwMilliseconds);
 
     [DllImport("ole32.dll")] public static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
     [DllImport("ole32.dll")] public static extern void CoUninitialize();
     [DllImport("ole32.dll")] public static extern int CoCreateInstance(ref Guid rclsid, IntPtr pUnkOuter, uint dwClsContext, ref Guid riid, out IntPtr ppv);
+    [DllImport("ole32.dll")] public static extern int CreateStreamOnHGlobal(IntPtr hGlobal, bool fDeleteOnRelease, out IntPtr ppstm);
+    [DllImport("ole32.dll")] public static extern int GetHGlobalFromStream(IntPtr pstm, out IntPtr phglobal);
     [DllImport("ole32.dll")] public static extern void CoTaskMemFree(IntPtr pv);
 
     [DllImport("avrt.dll", CharSet = CharSet.Unicode)] public static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, out uint taskIndex);
     [DllImport("avrt.dll")] public static extern bool AvRevertMmThreadCharacteristics(IntPtr avrtHandle);
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
-    [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateDC(string? pwszDriver, string pwszDevice, string? pszPort, IntPtr pdm);
     [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);
-    [DllImport("gdi32.dll")] public static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
     [DllImport("gdi32.dll")] public static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
     [DllImport("gdi32.dll")] public static extern bool DeleteObject(IntPtr ho);
     [DllImport("gdi32.dll")] public static extern bool BitBlt(IntPtr hdc, int x, int y, int cx, int cy, IntPtr hdcSrc, int x1, int y1, uint rop);
@@ -477,6 +457,22 @@ internal static class Win32
     [DllImport("winmm.dll")] public static extern int waveOutReset(IntPtr hWaveOut);
     [DllImport("winmm.dll")] public static extern int waveOutClose(IntPtr hWaveOut);
 
+    public static unsafe void ComRelease(ref IntPtr pUnk)
+    {
+        IntPtr p = pUnk;
+        if (p == IntPtr.Zero) return;
+        pUnk = IntPtr.Zero;
+        ((delegate* unmanaged[Stdcall]<IntPtr, uint>) (*(IntPtr**) p)[2])(p);
+    }
+
+    public static unsafe IntPtr KeepLayeredWndProc(IntPtr origProc, IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+    {
+        IntPtr res = CallWindowProcW(origProc, hwnd, msg, wParam, lParam);
+        if (msg == WM_STYLECHANGING && wParam.ToInt64() == GWL_EXSTYLE && lParam != IntPtr.Zero)
+            ((STYLESTRUCT*) lParam)->styleNew |= (uint) WS_EX_LAYERED;
+        return res;
+    }
+
     public static void SetCloak(IntPtr hwnd, bool cloak)
     {
         if (hwnd == IntPtr.Zero) return;
@@ -488,41 +484,6 @@ internal static class Win32
     {
         if (hwnd == IntPtr.Zero) return;
         SetWindowDisplayAffinity(hwnd, exclude ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE);
-    }
-
-    public static int GetMaxDisplayRefreshHz()
-    {
-        int best = 0;
-        try
-        {
-            EnumDisplayMonitors(IntPtr.Zero, IntPtr.Zero, (IntPtr hMon, IntPtr _, ref RECT _, IntPtr _) =>
-            {
-                var mi = new MONITORINFOEX { cbSize = Marshal.SizeOf<MONITORINFOEX>() };
-                if (GetMonitorInfo(hMon, ref mi) && !string.IsNullOrEmpty(mi.szDevice))
-                {
-                    IntPtr dc = CreateDC(null, mi.szDevice, null, IntPtr.Zero);
-                    if (dc != IntPtr.Zero)
-                    {
-                        int hz = GetDeviceCaps(dc, VREFRESH);
-                        DeleteDC(dc);
-                        if (hz > best && hz <= 500) best = hz;
-                    }
-                }
-                return true;
-            }, IntPtr.Zero);
-        }
-        catch { }
-
-        if (best <= 1)
-        {
-            IntPtr sdc = GetDC(IntPtr.Zero);
-            if (sdc != IntPtr.Zero)
-            {
-                best = GetDeviceCaps(sdc, VREFRESH);
-                ReleaseDC(IntPtr.Zero, sdc);
-            }
-        }
-        return Math.Clamp(best <= 1 ? 120 : best, 60, 360);
     }
 
     public static (string Title, string ProcessName) ReadWindowMeta(IntPtr hwnd)

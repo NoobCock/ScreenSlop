@@ -4,8 +4,7 @@ using System.Threading;
 
 namespace ScreenSlop;
 
-// Ref-counted VirtualAlloc pixel buffer with tiny bounded idle reuse (max 2 slots, nuked on idle trim).
-// Replaces ArrayPool<byte>.Shared which was hoarding 350MB+ of 16MB LOH arrays in per-core TLS stacks like a memory goblin.
+// Ref-counted VirtualAlloc pixel buffer (1 slot cached, freed on idle trim; keeps 16MB frames out of LOH).
 internal sealed unsafe class RawBuf : IDisposable
 {
     private const int MaxCached = 1;

@@ -451,21 +451,9 @@ public partial class OverlayWin : Window
         Repaint();
     }
 
-    private async Task FinishDirectAsync()
-    {
-        if (_shot == null) return;
-        CommitInlineText();
-        var shot = _shot;
-        var sel = _sel;
-        var items = _items.ToList();
-        HideImmediate();
-        await Exporter.DirectOutputAsync(shot, sel, items, App.Inst.Config);
-        Disengage();
-    }
-
     private async Task CopyAndCloseAsync()
     {
-        if (_shot == null || !_hasSel || _sel.Empty) return;
+        if (_shot == null || _sel.Empty) return;
         CommitInlineText();
         var shot = _shot;
         var sel = _sel;
@@ -510,27 +498,10 @@ public partial class OverlayWin : Window
             Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
 
         var cfg = App.Inst.Config;
-        string defExt = cfg.DefaultExt;
-        DateTime now = DateTime.Now;
         var meta = _shot.BuildMeta(_sel.W, _sel.H, _sel, _selHwnd);
-        string initDir = NameFmt.ResolveDirectory(cfg, now, isPreview: true, out _, meta);
-        string initName = NameFmt.ResolveFileName(cfg, now, cfg.AutoIncrement + 1, isPreview: true, out _, meta);
-        if (!initName.EndsWith(defExt, StringComparison.OrdinalIgnoreCase))
-            initName += defExt;
+        string? path = AnnotUi.PickSavePath(this, cfg, meta, L.S("另存截屏", "Save Screenshot As"));
 
-        var dlg = new SaveFileDialog
-        {
-            Title = L.S("另存截屏", "Save Screenshot As"),
-            InitialDirectory = Directory.Exists(initDir) ? initDir : (Directory.Exists(cfg.SaveDir) ? cfg.SaveDir : Environment.GetFolderPath(Environment.SpecialFolder.MyPictures)),
-            FileName = initName,
-            DefaultExt = defExt,
-            FilterIndex = Math.Clamp(cfg.ImgFormat, 0, 4) + 1,
-            Filter = L.S(
-                "PNG 无损图像 (*.png)|*.png|JPEG 图像 (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP 图像 (*.webp)|*.webp|AVIF 图像 (*.avif)|*.avif|BMP 位图 (*.bmp)|*.bmp",
-                "PNG Image (*.png)|*.png|JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP Image (*.webp)|*.webp|AVIF Image (*.avif)|*.avif|BMP Bitmap (*.bmp)|*.bmp")
-        };
-
-        if (dlg.ShowDialog(this) != true || string.IsNullOrWhiteSpace(dlg.FileName))
+        if (string.IsNullOrWhiteSpace(path))
         {
             Win32.SetWindowPos(Hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0,
                 Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
@@ -540,9 +511,8 @@ public partial class OverlayWin : Window
         var shot = _shot;
         var sel = _sel;
         var items = _items.ToList();
-        string path = dlg.FileName;
         HideImmediate();
-        await Exporter.SaveAsOutputAsync(shot, sel, items, path, App.Inst.Config);
+        await Exporter.SaveAsOutputAsync(shot, sel, items, path, cfg);
         Disengage();
     }
 }

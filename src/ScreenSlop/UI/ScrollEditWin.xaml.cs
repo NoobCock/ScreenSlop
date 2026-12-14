@@ -394,7 +394,7 @@ public partial class ScrollEditWin : Window
             double hs = 4.0 * u;
             var hPen = new Pen(AccentBrush, 1.3 * u);
             hPen.Freeze();
-            foreach (var (hx, hy) in CropHandlePts(_crop))
+            foreach (var (hx, hy) in AnnotUi.CropHandlePts(_crop))
                 dc.DrawRectangle(Brushes.White, hPen, new Rect(hx / ws - hs, hy / ws - hs, hs * 2, hs * 2));
         }
         else
@@ -406,37 +406,14 @@ public partial class ScrollEditWin : Window
         }
     }
 
-    private static (int X, int Y)[] CropHandlePts(PxRect r)
-    {
-        int mx = r.X + r.W / 2, my = r.Y + r.H / 2;
-        return [(r.X, r.Y), (mx, r.Y), (r.R, r.Y), (r.R, my), (r.R, r.B), (mx, r.B), (r.X, r.B), (r.X, my)];
-    }
-
     private int HitCropHandle(int px, int py)
     {
         int t = HandleTolPx();
-        var pts = CropHandlePts(_crop);
+        var pts = AnnotUi.CropHandlePts(_crop);
         for (int i = 0; i < 8; i++)
             if (Math.Abs(px - pts[i].X) <= t && Math.Abs(py - pts[i].Y) <= t)
                 return i;
         return -1;
-    }
-
-    private static PxRect ApplyCropResize(PxRect o, int dir, int px, int py)
-    {
-        int l = o.X, t = o.Y, r = o.R, b = o.B;
-        switch (dir)
-        {
-            case 0: l = px; t = py; break;
-            case 1: t = py; break;
-            case 2: r = px; t = py; break;
-            case 3: r = px; break;
-            case 4: r = px; b = py; break;
-            case 5: b = py; break;
-            case 6: l = px; b = py; break;
-            case 7: l = px; break;
-        }
-        return PxRect.FromPts(l, t, r, b);
     }
 
     private void OnViewportPreviewMouseDown(object sender, MouseButtonEventArgs e)
@@ -710,7 +687,7 @@ public partial class ScrollEditWin : Window
                 break;
 
             case 7:
-                _crop = ApplyCropResize(_origCrop, _cropDir, px, py).Clamp(_shot.W, _shot.H);
+                _crop = AnnotUi.ApplyCropResize(_origCrop, _cropDir, px, py).Clamp(_shot.W, _shot.H);
                 UpdateInfoText();
                 Repaint();
                 break;

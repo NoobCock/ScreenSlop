@@ -41,7 +41,7 @@ internal static class ScrollCap
         byte[] stitched = new byte[capRows * stride];
         int stitchedH = h;
 
-        using var dib = new GrabDib(w, h);
+        using var dib = new GdiDib(w, h);
         using var hud = new LiveHud(globalRc);
 
         // Give DWM two frames to composite clean desktop after OverlayWin cloaks
@@ -245,7 +245,7 @@ internal static class ScrollCap
         return Win32.CallNextHookEx(_hKeyHook, nCode, wParam, lParam);
     }
 
-    private static unsafe void GrabRegion(GrabDib dib, int gx, int gy, int w, int h, byte[] dst)
+    private static unsafe void GrabRegion(GdiDib dib, int gx, int gy, int w, int h, byte[] dst)
     {
         IntPtr sdc = Win32.GetDC(IntPtr.Zero);
         Win32.BitBlt(dib.Mdc, 0, 0, w, h, sdc, gx, gy, Win32.SRCCOPY | Win32.CAPTUREBLT);
@@ -461,46 +461,6 @@ internal static class ScrollCap
         return cnt > 0 ? sum / (double) cnt : double.MaxValue;
     }
 
-    private sealed class GrabDib : IDisposable
-    {
-        public IntPtr Mdc;
-        public IntPtr Dib;
-        public IntPtr OldObj;
-        public IntPtr Bits;
-
-        public unsafe GrabDib(int w, int h)
-        {
-            IntPtr sdc = Win32.GetDC(IntPtr.Zero);
-            Mdc = Win32.CreateCompatibleDC(sdc);
-            var bmi = new Win32.BITMAPINFO
-            {
-                bmiHeader = new Win32.BITMAPINFOHEADER
-                {
-                    biSize = (uint) sizeof(Win32.BITMAPINFOHEADER),
-                    biWidth = w,
-                    biHeight = -h,
-                    biPlanes = 1,
-                    biBitCount = 32
-                }
-            };
-            Dib = Win32.CreateDIBSection(sdc, ref bmi, 0, out Bits, IntPtr.Zero, 0);
-            OldObj = Win32.SelectObject(Mdc, Dib);
-            Win32.ReleaseDC(IntPtr.Zero, sdc);
-        }
-
-        public void Dispose()
-        {
-            if (Mdc != IntPtr.Zero)
-            {
-                if (OldObj != IntPtr.Zero) Win32.SelectObject(Mdc, OldObj);
-                if (Dib != IntPtr.Zero) Win32.DeleteObject(Dib);
-                Win32.DeleteDC(Mdc);
-                Mdc = Dib = OldObj = Bits = IntPtr.Zero;
-            }
-        }
-    }
-
-    // Click-through WDA_EXCLUDEFROMCAPTURE DWM glass HUD: draws capture outline + live growing long-shot thumbnail invisible to BitBlt
     private sealed class LiveHud : IDisposable
     {
         private HwndSource? _src;
@@ -669,16 +629,8 @@ internal static class ScrollCap
             }
         }
 
-        private unsafe IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
-        {
-            IntPtr res = Win32.CallWindowProcW(_origProc, hwnd, msg, wParam, lParam);
-            if (msg == Win32.WM_STYLECHANGING && wParam.ToInt64() == Win32.GWL_EXSTYLE && lParam != IntPtr.Zero)
-            {
-                var ss = (Win32.STYLESTRUCT*) lParam;
-                ss->styleNew |= (uint) Win32.WS_EX_LAYERED;
-            }
-            return res;
-        }
+        private IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+            => Win32.KeepLayeredWndProc(_origProc, hwnd, msg, wParam, lParam);
 
         public void Dispose()
         {

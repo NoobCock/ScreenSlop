@@ -70,35 +70,6 @@ public sealed unsafe partial class Shot
         Bmp = bmp;
     }
 
-    public void BlitCropped(BitmapSource cropped, PxRect dstLocal)
-    {
-        if (PixelData == IntPtr.Zero) return;
-        _mosCache.Clear();
-        _gaussCache.Clear();
-        dstLocal = dstLocal.Clamp(W, H);
-        int cw = Math.Min(dstLocal.W, cropped.PixelWidth);
-        int ch = Math.Min(dstLocal.H, cropped.PixelHeight);
-        if (cw <= 0 || ch <= 0) return;
-
-        BitmapSource bsrc = cropped.Format == PixelFormats.Bgra32 || cropped.Format == PixelFormats.Pbgra32
-            ? cropped
-            : new FormatConvertedBitmap(cropped, PixelFormats.Bgra32, null, 0);
-
-        int srcStride = cw * 4;
-        using var patch = RawBuf.Rent(ch * srcStride);
-        bsrc.CopyPixels(new Int32Rect(0, 0, cw, ch), patch.Handle, patch.Length, srcStride);
-
-        byte* pDstBase = PixelPtr;
-        for (int y = 0; y < ch; y++)
-        {
-            uint* sp = (uint*) (patch.Ptr + (long) y * srcStride);
-            uint* dp = (uint*) (pDstBase + (long) (dstLocal.Y + y) * PixelStride) + dstLocal.X;
-            for (int x = 0; x < cw; x++)
-                dp[x] = sp[x] | 0xFF000000u;
-        }
-        RebindInteropBitmap();
-    }
-
     public void BlitRaw(byte[] srcBgra, int srcW, int srcH, PxRect dstLocal)
     {
         if (PixelData == IntPtr.Zero) return;
@@ -168,7 +139,6 @@ public sealed unsafe partial class Shot
         };
     }
 
-    // Sub-5ms direct screen grab for rapid PrtScn / Alt+PrtScn: VirtualAlloc RawBuf (0 LOH), skips EnumWindows/WriteableBitmap/RTB
     internal static DirectGrab GrabDirect(int mode, bool fullAllMonitors, IntPtr ignoreHwnd, PxRect? activeOverlayLocalBox, bool includeCursor = false)
     {
         PxRect globalRc = ResolveDirectGlobalRect(mode, fullAllMonitors, ignoreHwnd, activeOverlayLocalBox, out IntPtr activeHwnd);
@@ -183,7 +153,7 @@ public sealed unsafe partial class Shot
             int allocW = Math.Max(w, _fastDib?.W ?? 0);
             int allocH = Math.Max(h, _fastDib?.H ?? 0);
             _fastDib?.Dispose();
-            _fastDib = new DirectDib(allocW, allocH);
+            _fastDib = new GdiDib(allocW, allocH);
         }
 
         var dib = _fastDib;

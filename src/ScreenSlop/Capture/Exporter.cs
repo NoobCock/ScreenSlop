@@ -87,9 +87,6 @@ public static class Exporter
         return raw;
     }
 
-    public static unsafe byte[] EncodeBuffer(byte* raw, int w, int h, int stride, string ext, int quality)
-        => Codec.Encode(raw, w, h, stride, ext, quality);
-
     public static void CopyCapture(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items)
     {
         using var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
@@ -101,17 +98,6 @@ public static class Exporter
         hPng = BuildBlobGlobalMem(png);
         CommitClipboardHandles(seq, hDib, hPng);
         App.TryInst?.NotifyActivity();
-    }
-
-    public static string QuickSave(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, Cfg cfg)
-    {
-        using var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
-        string ext = cfg.DefaultExt;
-        var meta = shot.BuildMeta(w, h, rc);
-        var (dir, fullPath) = NameFmt.AllocateSavePath(cfg, ext, meta);
-        string saved = WriteEncodedBytes(Codec.Encode(raw, w, h, stride, ext, cfg.ImgQuality), dir, fullPath);
-        App.TryInst?.NotifyActivity();
-        return saved;
     }
 
     private static string WriteEncodedBytes(byte[] data, string dir, string fullPath)
@@ -167,8 +153,8 @@ public static class Exporter
             var globalRc = new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H);
             var meta = shot.BuildMeta(w, h, rc);
             toast = ShotToastWin.ShowToastFromRaw(
-                cfg.ShotAnim, raw, w, h, stride, globalRc, "",
-                expectSavedFile: true, keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta);
+                cfg.ShotAnim, raw, w, h, stride, globalRc,
+                keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta);
             if (toast != null && ext is ".png" or ".bmp")
                 toast.DropRawAfterSave = true;
         }
@@ -239,8 +225,8 @@ public static class Exporter
         if (cfg.ShotAnim is 1 or 2)
         {
             toast = ShotToastWin.ShowToastFromRaw(
-                cfg.ShotAnim, raw, w, h, stride, globalRc, "",
-                expectSavedFile: doSave, keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta);
+                cfg.ShotAnim, raw, w, h, stride, globalRc,
+                keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta);
             if (toast != null && doSave && ext is ".png" or ".bmp")
                 toast.DropRawAfterSave = true;
         }

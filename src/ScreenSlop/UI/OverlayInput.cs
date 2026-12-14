@@ -125,7 +125,7 @@ public partial class OverlayWin
                 PushUndo();
                 _annHandle = ah;
                 _dragMode = 6;
-                HideToolbarTemp();
+                HideToolbar();
                 HudCanvas.CaptureMouse();
                 e.Handled = true;
                 return;
@@ -138,7 +138,7 @@ public partial class OverlayWin
             _resizeDir = ch;
             _origSel = _sel;
             _dragMode = 3;
-            HideToolbarTemp();
+            HideToolbar();
             HudCanvas.CaptureMouse();
             e.Handled = true;
             return;
@@ -181,7 +181,7 @@ public partial class OverlayWin
                 PushUndo();
                 _items.Add(_creating);
                 _dragMode = 4;
-                HideToolbarTemp();
+                HideToolbar();
                 HudCanvas.CaptureMouse();
                 Repaint();
                 e.Handled = true;
@@ -193,7 +193,7 @@ public partial class OverlayWin
         {
             _origSel = _sel;
             _dragMode = 2;
-            HideToolbarTemp();
+            HideToolbar();
             HudCanvas.CaptureMouse();
             e.Handled = true;
         }
@@ -259,7 +259,7 @@ public partial class OverlayWin
                 break;
 
             case 3:
-                _sel = ApplyCropResize(_origSel, _resizeDir, px, py).Clamp(_shot.W, _shot.H);
+                _sel = AnnotUi.ApplyCropResize(_origSel, _resizeDir, px, py).Clamp(_shot.W, _shot.H);
                 Repaint();
                 break;
 
@@ -318,7 +318,7 @@ public partial class OverlayWin
                 _hasSel = true;
                 if (!App.Inst.Config.EditAfterSelect)
                 {
-                    await FinishDirectAsync();
+                    await CopyAndCloseAsync();
                     return;
                 }
                 ShowToolbar();

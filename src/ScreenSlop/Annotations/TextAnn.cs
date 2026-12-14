@@ -7,7 +7,11 @@ namespace ScreenSlop;
 
 public sealed class TextAnn : AnnItem
 {
-    private static readonly Typeface Tf = new("Microsoft YaHei UI");
+    private static readonly Typeface Tf = new(
+        new FontFamily("Segoe UI, Microsoft YaHei UI"),
+        FontStyles.Normal,
+        FontWeights.Normal,
+        FontStretches.Normal);
     public int X, Y;
     public string Text { get; set; }
     public int FontSz { get; set; }

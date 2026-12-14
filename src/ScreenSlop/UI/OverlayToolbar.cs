@@ -11,22 +11,6 @@ namespace ScreenSlop;
 
 public partial class OverlayWin
 {
-    private static readonly Color[] Palette =
-    {
-        Color.FromRgb(229, 57, 53),
-        Color.FromRgb(251, 140, 0),
-        Color.FromRgb(253, 216, 53),
-        Color.FromRgb(67, 160, 71),
-        Color.FromRgb(0, 120, 212),
-        Color.FromRgb(142, 36, 170),
-        Color.FromRgb(255, 255, 255),
-        Color.FromRgb(24, 26, 31)
-    };
-
-    private static readonly int[] StrokeSnaps = [1, 2, 4, 8, 12, 16, 20, 24];
-    private static readonly int[] MosBrushSnaps = [8, 16, 24, 36, 48, 64];
-    private static readonly int[] MosBlockSnaps = [4, 8, 12, 18, 24, 32];
-
     private static readonly SolidColorBrush DarkBarBg = Frozen(Color.FromRgb(36, 39, 46));
     private static readonly SolidColorBrush DarkBarBd = Frozen(Color.FromRgb(60, 66, 78));
     private static readonly SolidColorBrush DarkFg = Frozen(Color.FromRgb(242, 245, 249));
@@ -49,8 +33,6 @@ public partial class OverlayWin
 
     private static readonly Duration FadeDur = new(TimeSpan.FromMilliseconds(150));
 
-    private bool _syncingProp;
-    private bool _propUndoArmed;
     private bool _propWantOpen;
     private int _propAnimTok;
     private bool _barPlaced;
@@ -155,150 +137,22 @@ public partial class OverlayWin
         BtMosBrush.Click += (_, _) => { _mosRect = false; RefreshPropBar(); Focus(); };
         BtMosRect.Click += (_, _) => { _mosRect = true; RefreshPropBar(); Focus(); };
 
-        WireSnapSliderBox(
-            SldStroke, TxtStroke, StrokeSnaps, snapTol: 0.85, minVal: 1, maxVal: 128,
-            getter: () => _strokeW,
-            apply: ApplyStrokeW);
+        AnnotUi.WireSnapPair(
+            SldStroke, TxtStroke, AnnotUi.StrokeSnaps, tol: 0.85, minVal: 1, maxVal: 128,
+            getter: () => _strokeW, apply: ApplyStrokeW, onBeforeMutate: PushUndoForActiveOnce, wheelAdjust: true);
 
-        WireSnapSliderBox(
-            SldMosBrush, TxtMosBrush, MosBrushSnaps, snapTol: 1.6, minVal: 4, maxVal: 200,
-            getter: () => _mosBrush,
-            apply: ApplyMosBrush);
+        AnnotUi.WireSnapPair(
+            SldMosBrush, TxtMosBrush, AnnotUi.MosBrushSnaps, tol: 1.6, minVal: 4, maxVal: 200,
+            getter: () => _mosBrush, apply: ApplyMosBrush, onBeforeMutate: PushUndoForActiveOnce, wheelAdjust: true);
 
-        WireSnapSliderBox(
-            SldMosBlock, TxtMosBlock, MosBlockSnaps, snapTol: 1.1, minVal: 2, maxVal: 128,
-            getter: () => _mosBlock,
-            apply: ApplyMosBlock);
+        AnnotUi.WireSnapPair(
+            SldMosBlock, TxtMosBlock, AnnotUi.MosBlockSnaps, tol: 1.1, minVal: 2, maxVal: 128,
+            getter: () => _mosBlock, apply: ApplyMosBlock, onBeforeMutate: PushUndoForActiveOnce, wheelAdjust: true);
 
         SyncAllPropControls();
         ApplyOverlayTheme(true);
         ApplyLang();
         SyncUndoButtons();
-    }
-
-    private void WireSnapSliderBox(
-        Slider sld, TextBox box,
-        int[] snaps, double snapTol, int minVal, int maxVal,
-        Func<int> getter, Action<int> apply)
-    {
-        sld.PreviewMouseLeftButtonDown += (_, _) => _propUndoArmed = true;
-        sld.PreviewMouseLeftButtonUp += (_, _) => _propUndoArmed = false;
-        sld.LostMouseCapture += (_, _) => _propUndoArmed = false;
-
-        sld.ValueChanged += (_, e) =>
-        {
-            if (_syncingProp) return;
-            double raw = e.NewValue;
-            int snapped = (int) Math.Round(raw);
-            foreach (int sp in snaps)
-            {
-                if (Math.Abs(raw - sp) <= snapTol)
-                {
-                    snapped = sp;
-                    break;
-                }
-            }
-            snapped = Math.Clamp(snapped, (int) sld.Minimum, (int) sld.Maximum);
-
-            _syncingProp = true;
-            if (Math.Abs(sld.Value - snapped) > 0.001)
-                sld.Value = snapped;
-            box.Text = snapped.ToString();
-            _syncingProp = false;
-
-            if (snapped != getter())
-            {
-                ArmUndoIfActive();
-                apply(snapped);
-            }
-        };
-
-        sld.PreviewMouseWheel += (_, e) =>
-        {
-            int delta = (e.Delta > 0 ? 1 : -1) * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 4 : 1);
-            int next = Math.Clamp(getter() + delta, minVal, maxVal);
-            if (next != getter())
-            {
-                PushUndoForActiveOnce();
-                apply(next);
-                SyncPair(sld, box, next);
-            }
-            e.Handled = true;
-        };
-
-        box.PreviewMouseLeftButtonDown += (_, e) =>
-        {
-            if (!box.IsKeyboardFocusWithin)
-            {
-                box.Focus();
-                box.SelectAll();
-                e.Handled = true;
-            }
-        };
-
-        box.GotKeyboardFocus += (_, _) =>
-        {
-            _propUndoArmed = true;
-            box.SelectAll();
-        };
-
-        box.PreviewTextInput += (_, e) =>
-        {
-            e.Handled = string.IsNullOrEmpty(e.Text) || !e.Text.All(char.IsDigit);
-        };
-
-        DataObject.AddPastingHandler(box, (_, e) =>
-        {
-            if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText) ||
-                e.DataObject.GetData(DataFormats.UnicodeText) is not string s ||
-                string.IsNullOrWhiteSpace(s) || !s.Trim().All(char.IsDigit))
-            {
-                e.CancelCommand();
-            }
-        });
-
-        box.TextChanged += (_, _) =>
-        {
-            if (_syncingProp) return;
-            if (!int.TryParse(box.Text, out int parsed)) return;
-            int clamped = Math.Clamp(parsed, minVal, maxVal);
-            _syncingProp = true;
-            sld.Value = Math.Clamp(clamped, sld.Minimum, sld.Maximum);
-            _syncingProp = false;
-
-            if (clamped != getter())
-            {
-                ArmUndoIfActive();
-                apply(clamped);
-            }
-        };
-
-        box.PreviewMouseWheel += (_, e) =>
-        {
-            int delta = (e.Delta > 0 ? 1 : -1) * (Keyboard.Modifiers.HasFlag(ModifierKeys.Shift) ? 4 : 1);
-            int next = Math.Clamp(getter() + delta, minVal, maxVal);
-            if (next != getter())
-            {
-                PushUndoForActiveOnce();
-                apply(next);
-                SyncPair(sld, box, next);
-                if (box.IsKeyboardFocusWithin) box.SelectAll();
-            }
-            e.Handled = true;
-        };
-
-        box.LostKeyboardFocus += (_, _) =>
-        {
-            _propUndoArmed = false;
-            CommitBoxValue(sld, box, minVal, maxVal, getter, apply);
-        };
-    }
-
-    private void ArmUndoIfActive()
-    {
-        if (!_propUndoArmed) return;
-        _propUndoArmed = false;
-        PushUndoForActiveOnce();
     }
 
     private void PushUndoForActiveOnce()
@@ -313,18 +167,10 @@ public partial class OverlayWin
         int val = int.TryParse(box.Text, out int p) ? Math.Clamp(p, minVal, maxVal) : getter();
         if (val != getter())
         {
-            ArmUndoIfActive();
+            PushUndoForActiveOnce();
             apply(val);
         }
-        SyncPair(sld, box, val);
-    }
-
-    private void SyncPair(Slider sld, TextBox box, int val)
-    {
-        _syncingProp = true;
-        sld.Value = Math.Clamp(val, sld.Minimum, sld.Maximum);
-        box.Text = val.ToString();
-        _syncingProp = false;
+        AnnotUi.SyncPair(sld, box, val);
     }
 
     internal bool IsPropNumFocused()
@@ -356,7 +202,7 @@ public partial class OverlayWin
 
         if (k == Key.Escape)
         {
-            SyncPair(sld, box, getter());
+            AnnotUi.SyncPair(sld, box, getter());
             Focus();
             e.Handled = true;
             return true;
@@ -368,24 +214,23 @@ public partial class OverlayWin
             int next = Math.Clamp(getter() + step, minV, maxV);
             if (next != getter())
             {
-                ArmUndoIfActive();
+                PushUndoForActiveOnce();
                 apply(next);
             }
-            SyncPair(sld, box, next);
+            AnnotUi.SyncPair(sld, box, next);
             box.SelectAll();
             e.Handled = true;
             return true;
         }
 
-        // let TextBox process digits, Backspace, Delete, Left/Right, Ctrl+A/C/V natively without triggering overlay hotkeys
         return true;
     }
 
     private void SyncAllPropControls()
     {
-        SyncPair(SldStroke, TxtStroke, _strokeW);
-        SyncPair(SldMosBrush, TxtMosBrush, _mosBrush);
-        SyncPair(SldMosBlock, TxtMosBlock, _mosBlock);
+        AnnotUi.SyncPair(SldStroke, TxtStroke, _strokeW);
+        AnnotUi.SyncPair(SldMosBrush, TxtMosBrush, _mosBrush);
+        AnnotUi.SyncPair(SldMosBlock, TxtMosBlock, _mosBlock);
         UpdateStrokeDotPreview();
     }
 
@@ -509,7 +354,7 @@ public partial class OverlayWin
         Color accent = _isDark ? Color.FromRgb(76, 194, 255) : Color.FromRgb(0, 120, 212);
         ColorSwatches.Sync(
             PnlColors,
-            Palette,
+            AnnotUi.Palette,
             _curColor,
             accent,
             Color.FromArgb(100, 128, 128, 128),
@@ -590,7 +435,7 @@ public partial class OverlayWin
         if (item.HasStroke)
         {
             _strokeW = Math.Max(1, (int) Math.Round(item.StrokeW / sc));
-            SyncPair(SldStroke, TxtStroke, _strokeW);
+            AnnotUi.SyncPair(SldStroke, TxtStroke, _strokeW);
             UpdateStrokeDotPreview();
         }
         if (item is TextAnn ta)
@@ -602,11 +447,11 @@ public partial class OverlayWin
         {
             _mosKind = ma.Kind;
             _mosBlock = Math.Max(2, (int) Math.Round(ma.BlockSz / sc));
-            SyncPair(SldMosBlock, TxtMosBlock, _mosBlock);
+            AnnotUi.SyncPair(SldMosBlock, TxtMosBlock, _mosBlock);
             if (!ma.IsRect)
             {
                 _mosBrush = Math.Max(4, (int) Math.Round(ma.BrushSz / sc));
-                SyncPair(SldMosBrush, TxtMosBrush, _mosBrush);
+                AnnotUi.SyncPair(SldMosBrush, TxtMosBrush, _mosBrush);
                 UpdateStrokeDotPreview();
             }
         }
@@ -760,7 +605,7 @@ public partial class OverlayWin
         Subpx.End(BarRoot);
     }
 
-    private void HideToolbarTemp()
+    private void HideToolbar()
     {
         _barPlaced = false;
         _propWantOpen = false;
@@ -775,11 +620,6 @@ public partial class OverlayWin
         PropBar.IsHitTestVisible = true;
         PropBar.Visibility = Visibility.Collapsed;
         BarRoot.Visibility = Visibility.Collapsed;
-    }
-
-    private void HideToolbar()
-    {
-        HideToolbarTemp();
     }
 
     private void PlaceToolbar(bool animate = false, double minAnimDistDip = 0.5)
