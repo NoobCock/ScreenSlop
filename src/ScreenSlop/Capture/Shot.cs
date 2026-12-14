@@ -55,8 +55,13 @@ public sealed unsafe class Shot
             Dib = Win32.CreateDIBSection(sdc, ref bmi, 0, out Bits, Section, 0);
             OldObj = Win32.SelectObject(Mdc, Dib);
             Win32.ReleaseDC(IntPtr.Zero, sdc);
+        }
 
-            Bmp = (InteropBitmap) Imaging.CreateBitmapSourceFromMemorySection(Section, w, h, PixelFormats.Bgra32, Stride, 0);
+        // Fresh InteropBitmap over the SAME kernel Section = 0 extra physical RAM + new WPF MIL DUCE texture (fixes stale D3D9 cache on pooled reuse!)
+        public InteropBitmap RebindBitmap()
+        {
+            Bmp = (InteropBitmap) Imaging.CreateBitmapSourceFromMemorySection(Section, W, H, PixelFormats.Bgra32, Stride, 0);
+            return Bmp;
         }
 
         public void Dispose()
@@ -177,7 +182,6 @@ public sealed unsafe class Shot
 
     private FrameBuf? _buf;
     private StandaloneMem? _standalone;
-    private InteropBitmap? _interopBmp;
     private readonly Dictionary<int, WriteableBitmap> _mosCache = new();
     private readonly Dictionary<int, WriteableBitmap> _gaussCache = new();
 
@@ -554,7 +558,6 @@ public sealed unsafe class Shot
         _mosCache.Clear();
         _gaussCache.Clear();
         PixelData = IntPtr.Zero;
-        _interopBmp = null;
         Bmp = null!;
 
         var st = _standalone;
@@ -565,10 +568,21 @@ public sealed unsafe class Shot
         _buf = null;
         if (b == null) return;
 
+        b.Bmp = null;
         if (FreeBufs.Count < MaxIdlePooled)
             FreeBufs.Push(b);
         else
             b.Dispose();
+    }
+
+    private void RebindInteropBitmap()
+    {
+        IntPtr sec = _buf?.Section ?? _standalone?.Section ?? IntPtr.Zero;
+        if (sec == IntPtr.Zero) return;
+        var bmp = (InteropBitmap) Imaging.CreateBitmapSourceFromMemorySection(sec, W, H, PixelFormats.Bgra32, PixelStride, 0);
+        if (_buf != null) _buf.Bmp = bmp;
+        if (_standalone != null) _standalone.Bmp = bmp;
+        Bmp = bmp;
     }
 
     public void BlitCropped(BitmapSource cropped, PxRect dstLocal)
@@ -597,7 +611,7 @@ public sealed unsafe class Shot
             for (int x = 0; x < cw; x++)
                 dp[x] = sp[x] | 0xFF000000u;
         }
-        _interopBmp?.Invalidate(new Int32Rect(dstLocal.X, dstLocal.Y, cw, ch));
+        RebindInteropBitmap();
     }
 
     public void BlitRaw(byte[] srcBgra, int srcW, int srcH, PxRect dstLocal)
@@ -622,7 +636,7 @@ public sealed unsafe class Shot
                     dp[x] = sp[x] | 0xFF000000u;
             }
         }
-        _interopBmp?.Invalidate(new Int32Rect(dstLocal.X, dstLocal.Y, cw, ch));
+        RebindInteropBitmap();
     }
 
     public static Shot FromStandaloneBgra(byte[] bgra, int w, int h, int globalX, int globalY, double monScale, IntPtr hMon, string activeTitle = "", string activeProcess = "")
@@ -655,7 +669,6 @@ public sealed unsafe class Shot
         {
             _buf = null,
             _standalone = mem,
-            _interopBmp = mem.Bmp,
             Vx = globalX,
             Vy = globalY,
             W = w,
@@ -805,7 +818,7 @@ public sealed unsafe class Shot
         while (FreeBufs.Count > 0)
         {
             var top = FreeBufs.Pop();
-            if (top.W == vw && top.H == vh && top.Mdc != IntPtr.Zero && top.Bmp != null)
+            if (top.W == vw && top.H == vh && top.Section != IntPtr.Zero && top.Mdc != IntPtr.Zero && top.Bits != IntPtr.Zero)
                 return top;
             top.Dispose();
         }
@@ -848,6 +861,7 @@ public sealed unsafe class Shot
 
         if (includeCursor)
             DrawCursorOnDc(dib.Mdc, globalRc.X, globalRc.Y, w, h);
+        Win32.GdiFlush();
 
         var raw = RawBuf.Rent(rawBytes);
         uint* dibBase = (uint*) dib.Bits;
@@ -1043,6 +1057,7 @@ public sealed unsafe class Shot
         // Draw cursor onto GDI DIB BEFORE in-place 64-bit alpha clamp so XOR cursors never punch 0x00 alpha holes
         if (includeCursor)
             DrawCursorOnDc(fb.Mdc, vx, vy, vw, vh);
+        Win32.GdiFlush();
 
         // Stamp opaque 0xFF alpha in-place on the single shared section (zero copy!)
         int n = vw * vh;
@@ -1053,7 +1068,8 @@ public sealed unsafe class Shot
         if ((n & 1) != 0)
             ((uint*) fb.Bits)[n - 1] |= 0xFF000000u;
 
-        fb.Bmp!.Invalidate();
+        // WPF's InteropBitmap.Invalidate() can ghost old D3D9 textures after Detach -> fresh wrapper over same Section kills it cold
+        var bmp = fb.RebindBitmap();
 
         var mons = GrabMonitors(vx, vy, vw, vh);
         var wins = GrabWindows(vx, vy, vw, vh, mons, excludeSnapHwnds, prioritySnapRects);
@@ -1066,11 +1082,10 @@ public sealed unsafe class Shot
         return new Shot
         {
             _buf = fb,
-            _interopBmp = fb.Bmp,
             Vx = vx, Vy = vy, W = vw, H = vh,
             PixelStride = fb.Stride,
             PixelData = fb.Bits,
-            Bmp = fb.Bmp,
+            Bmp = bmp,
             Mons = mons, SnapWins = wins,
             ActiveTitle = actTitle,
             ActiveProcess = actProc

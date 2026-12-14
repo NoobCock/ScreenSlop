@@ -41,6 +41,14 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
         return 0.4 + 0.6 * EvalBezier((t - splitX) * 1.2, 0.05, 0.7, 0.1, 1.0);
     }
 
+    // Official MD3 Emphasized Accelerate: cubic-bezier(0.3, 0.0, 0.8, 0.15)
+    public static double EvalAccel(double t)
+    {
+        if (t <= 0.0) return 0.0;
+        if (t >= 1.0) return 1.0;
+        return EvalBezier(t, 0.3, 0.0, 0.8, 0.15);
+    }
+
     // Official MD3 Emphasized Decelerate: cubic-bezier(0.05, 0.7, 0.1, 1.0)
     public static double EvalDecel(double t)
     {
@@ -102,6 +110,27 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
         double cy = 3.0 * y1;
         return ((ay * u + by) * u + cy) * u;
     }
+}
+
+public sealed class Md3AccelEase : EasingFunctionBase
+{
+    public static readonly Md3AccelEase Shared = CreateFrozen();
+
+    public Md3AccelEase()
+    {
+        EasingMode = EasingMode.EaseIn;
+    }
+
+    private static Md3AccelEase CreateFrozen()
+    {
+        var e = new Md3AccelEase();
+        e.Freeze();
+        return e;
+    }
+
+    protected override Freezable CreateInstanceCore() => new Md3AccelEase();
+
+    protected override double EaseInCore(double t) => Md3EmphasizedEase.EvalAccel(t);
 }
 
 public sealed class Md3DecelEase : EasingFunctionBase

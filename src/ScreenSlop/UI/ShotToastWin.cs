@@ -205,6 +205,31 @@ internal sealed class ShotToastWin
                 Win32.SetExcludeFromCapture(h._hwnd, exclude);
     }
 
+    // Keep live preview cards stacked ABOVE active capture overlays without stealing focus (zero Z-fighting loops)
+    public static void RaiseActiveHostsAbove(IntPtr overlayHwnd = default)
+    {
+        foreach (var h in Hosts.Values)
+        {
+            if (h._items.Count == 0 || h._hwnd == IntPtr.Zero) continue;
+            if (overlayHwnd != IntPtr.Zero && IsAbove(h._hwnd, overlayHwnd)) continue;
+            Win32.SetWindowPos(h._hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0,
+                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+        }
+    }
+
+    private static bool IsAbove(IntPtr topCand, IntPtr lower)
+    {
+        // Walk from lower upward (GW_HWNDPREV); if we hit topCand, it's already above lower
+        IntPtr cur = Win32.GetWindow(lower, Win32.GW_HWNDPREV);
+        int guard = 0;
+        while (cur != IntPtr.Zero && guard++ < 64)
+        {
+            if (cur == topCand) return true;
+            cur = Win32.GetWindow(cur, Win32.GW_HWNDPREV);
+        }
+        return false;
+    }
+
     public static void RefreshActiveTooltips()
     {
         string tip = ResolveClickTooltip();
@@ -1111,7 +1136,7 @@ internal sealed class ShotToastWin
 
     private void PollCursorHit()
     {
-        if (_hwnd == IntPtr.Zero || _items.Count == 0)
+        if (_hwnd == IntPtr.Zero || _items.Count == 0 || App.TryInst?.TopOverlay != null)
         {
             SetPassThrough(true);
             return;
@@ -1380,11 +1405,12 @@ internal sealed class ShotToastWin
         PollCursorHit();
 
         var dur = TimeSpan.FromMilliseconds(fast ? 170 : 260);
-        var ease = Md3EmphasizedEase.Shared;
         double u = item.UnitScale;
 
         if (item.Mode == 1)
         {
+            // Official MD3 Emphasized Accelerate for iOS card exit
+            var ease = Md3AccelEase.Shared;
             if (item.Anchor is 4 or 5 && swipeDirX == 0)
             {
                 double outY = item.Anchor == 5 ? -(item.BaseY + item.EffH + 36 * u) : (_root.Height - item.BaseY + 36 * u);
@@ -1406,6 +1432,7 @@ internal sealed class ShotToastWin
         }
         else
         {
+            var ease = Md3EmphasizedEase.Shared;
             bool toTop = item.Anchor is 2 or 3 or 5;
             var sink = new DoubleAnimation((toTop ? -20.0 : 20.0) * u, dur) { EasingFunction = ease };
             sink.Completed += (_, _) => RemoveItemImmediate(item);

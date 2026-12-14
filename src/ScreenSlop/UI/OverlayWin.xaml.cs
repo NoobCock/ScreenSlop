@@ -155,6 +155,7 @@ public partial class OverlayWin : Window
         GrabWin32Focus();
         Activate();
         Focus();
+        ShotToastWin.RaiseActiveHostsAbove(Hwnd);
     }
 
     private void HideImmediate()
@@ -285,6 +286,7 @@ public partial class OverlayWin : Window
             InlineTxt.Focus();
         else
             Focus();
+        ShotToastWin.RaiseActiveHostsAbove(Hwnd);
         Repaint();
     }
 
@@ -371,6 +373,12 @@ public partial class OverlayWin : Window
             }
             handled = true;
             return IntPtr.Zero;
+        }
+
+        if (msg == Win32.WM_WINDOWPOSCHANGED)
+        {
+            if (IsEngaged && ShotToastWin.HasActiveItems)
+                ShotToastWin.RaiseActiveHostsAbove(hwnd);
         }
 
         if (msg == Win32.WM_DPICHANGED)
