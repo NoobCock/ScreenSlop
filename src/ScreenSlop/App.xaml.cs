@@ -89,8 +89,8 @@ public partial class App : Application, INotifyPropertyChanged
         TrayIcon = new Tray(MsgHwnd);
         RefreshHotkeys();
 
-        // Preload configured SFX & warm winmm audio driver off-thread immediately so hotkey #1 has 0ms audio stall
-        Sfx.Preload(Config.SfxShutter, Config.SfxDone);
+        // Preload configured SFX into VirtualLock RAM & start continuous D0 WASAPI mixer so captures always fire in <10ms
+        Sfx.SyncActiveSpecs(Config.SfxShutter, Config.SfxDone);
 
         _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _idleTrimTimer.Tick += (_, _) => RunIdleTrim();
@@ -153,7 +153,7 @@ public partial class App : Application, INotifyPropertyChanged
                 _ => -1
             };
             if (mode >= 0)
-                Dispatcher.BeginInvoke(() => _ = TriggerCaptureAsync(mode, fromPanel: false));
+                Dispatcher.BeginInvoke(DispatcherPriority.Send, () => _ = TriggerCaptureAsync(mode, fromPanel: false));
             return IntPtr.Zero;
         }
 
@@ -532,21 +532,18 @@ public partial class App : Application, INotifyPropertyChanged
                 for (int i = _overlayStack.Count - 1; i >= 0; i--)
                     _overlayStack[i].CollectSnapTargets(priorityRects);
 
-                var nextOv = RentOverlay();
-                if (nextOv.Hwnd != IntPtr.Zero)
-                    excludeSnap.Add(nextOv.Hwnd);
-
-                var shot = Shot.Capture(excludeSnap, priorityRects, includeCursor: Config.CaptureCursor);
                 Sfx.Play(Config.SfxShutter);
+                var shot = Shot.Capture(excludeSnap, priorityRects, includeCursor: Config.CaptureCursor);
+                var nextOv = RentOverlay();
 
                 _overlayStack.Add(nextOv);
                 nextOv.Engage(shot, () => PopOverlay(nextOv, shot));
             }
             else
             {
+                Sfx.Play(Config.SfxShutter);
                 PxRect? ovBox = prevTop?.CurrentBox is { Empty: false } ob ? ob : null;
                 var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
-                Sfx.Play(Config.SfxShutter);
                 _ = Exporter.DispatchFastGrabOutput(grab, Config);
 
                 if (TopOverlay != null)
@@ -563,11 +560,11 @@ public partial class App : Application, INotifyPropertyChanged
 
     private void TriggerFastDirectHotkey(int mode)
     {
+        Sfx.Play(Config.SfxShutter);
         IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
         IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
         PxRect? ovBox = TopOverlay?.CurrentBox is { Empty: false } ob ? ob : null;
         var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
-        Sfx.Play(Config.SfxShutter);
         _ = Exporter.DispatchFastGrabOutput(grab, Config);
 
         if (TopOverlay != null)

@@ -46,7 +46,7 @@ internal static class Win32
     public const uint SWP_NOZORDER = 0x0004;
     public const uint SWP_HIDEWINDOW = 0x0080;
 
-    [StructLayout(LayoutKind.Sequential)]
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
     public struct WAVEFORMATEX
     {
         public ushort wFormatTag;
@@ -56,6 +56,22 @@ internal static class Win32
         public ushort nBlockAlign;
         public ushort wBitsPerSample;
         public ushort cbSize;
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 1)]
+    public struct WAVEFORMATEXTENSIBLE
+    {
+        public WAVEFORMATEX Format;
+        public ushort wValidBitsPerSample;
+        public uint dwChannelMask;
+        public Guid SubFormat;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct LASTINPUTINFO
+    {
+        public uint cbSize;
+        public uint dwTime;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -391,7 +407,17 @@ internal static class Win32
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIcon(uint dwMessage, ref NOTIFYICONDATA lpData);
 
+    public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    public const int ERROR_WORKING_SET_QUOTA = 1453;
+
+    [DllImport("user32.dll")] public static extern bool GetLastInputInfo(ref LASTINPUTINFO plii);
+    [DllImport("kernel32.dll")] public static extern uint GetTickCount();
     [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+    [DllImport("kernel32.dll")] public static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool GetProcessWorkingSetSize(IntPtr hProcess, out UIntPtr lpMinimumWorkingSetSize, out UIntPtr lpMaximumWorkingSetSize);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetProcessWorkingSetSize(IntPtr hProcess, UIntPtr dwMinimumWorkingSetSize, UIntPtr dwMaximumWorkingSetSize);
+    [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetModuleHandle(string? lpModuleName);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalAlloc(uint uFlags, UIntPtr dwBytes);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
@@ -399,8 +425,8 @@ internal static class Win32
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern IntPtr VirtualAlloc(IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
     [DllImport("kernel32.dll")] public static extern bool VirtualFree(IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
-    [DllImport("kernel32.dll")] public static extern bool VirtualLock(IntPtr lpAddress, UIntPtr dwSize);
-    [DllImport("kernel32.dll")] public static extern bool VirtualUnlock(IntPtr lpAddress, UIntPtr dwSize);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool VirtualLock(IntPtr lpAddress, UIntPtr dwSize);
+    [DllImport("kernel32.dll", SetLastError = true)] public static extern bool VirtualUnlock(IntPtr lpAddress, UIntPtr dwSize);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFileMapping(IntPtr hFile, IntPtr lpAttributes, uint flProtect, uint dwMaxHigh, uint dwMaxLow, string? lpName);
     [DllImport("kernel32.dll")] public static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess, uint dwFileOffsetHigh, uint dwFileOffsetLow, UIntPtr dwNumberOfBytesToMap);
     [DllImport("kernel32.dll")] public static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);
@@ -409,6 +435,15 @@ internal static class Win32
     [DllImport("kernel32.dll")] public static extern bool SetEvent(IntPtr hEvent);
     [DllImport("kernel32.dll")] public static extern bool ResetEvent(IntPtr hEvent);
     [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+    [DllImport("kernel32.dll")] public static extern unsafe uint WaitForMultipleObjects(uint nCount, IntPtr* lpHandles, bool bWaitAll, uint dwMilliseconds);
+
+    [DllImport("ole32.dll")] public static extern int CoInitializeEx(IntPtr pvReserved, uint dwCoInit);
+    [DllImport("ole32.dll")] public static extern void CoUninitialize();
+    [DllImport("ole32.dll")] public static extern int CoCreateInstance(ref Guid rclsid, IntPtr pUnkOuter, uint dwClsContext, ref Guid riid, out IntPtr ppv);
+    [DllImport("ole32.dll")] public static extern void CoTaskMemFree(IntPtr pv);
+
+    [DllImport("avrt.dll", CharSet = CharSet.Unicode)] public static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, out uint taskIndex);
+    [DllImport("avrt.dll")] public static extern bool AvRevertMmThreadCharacteristics(IntPtr avrtHandle);
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
     [DllImport("gdi32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateDC(string? pwszDriver, string pwszDevice, string? pszPort, IntPtr pdm);
@@ -514,12 +549,31 @@ internal static class Win32
             _ = GetWindowThreadProcessId(hwnd, out uint pid);
             if (pid != 0)
             {
-                using var p = System.Diagnostics.Process.GetProcessById((int) pid);
-                proc = p.ProcessName ?? "";
+                IntPtr hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+                if (hp != IntPtr.Zero)
+                {
+                    try
+                    {
+                        var sb = new StringBuilder(260);
+                        uint sz = (uint) sb.Capacity;
+                        if (QueryFullProcessImageNameW(hp, 0, sb, ref sz) && sz > 0)
+                            proc = System.IO.Path.GetFileNameWithoutExtension(sb.ToString(0, (int) sz)) ?? "";
+                    }
+                    finally
+                    {
+                        CloseHandle(hp);
+                    }
+                }
             }
         }
         catch { }
 
         return (title, proc);
+    }
+
+    public static uint GetUserIdleMilliseconds()
+    {
+        var lii = new LASTINPUTINFO { cbSize = (uint) Marshal.SizeOf<LASTINPUTINFO>() };
+        return GetLastInputInfo(ref lii) ? unchecked(GetTickCount() - lii.dwTime) : 0u;
     }
 }

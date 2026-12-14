@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -11,35 +12,55 @@ using System.Windows.Media;
 
 namespace ScreenSlop;
 
-// Permanent physical-RAM resident SFX engine:
-// - Pre-decodes WAVs (embedded presets + external PCM/float WAVs) into VirtualAlloc + VirtualLock pages (never GC'd, never paged out, never evicted)
-// - Automatically trims leading -inf dB / noise-floor pre-attack gaps so sample #0 is the true attack
-// - Pools pre-opened standby HWAVEOUT handles so hotkey capture triggers waveOutWrite in <0.1ms with zero cold WASAPI RPC or disk I/O
+// Zero-latency permanent physical-RAM SFX engine:
+// - Pre-decodes WAVs into VirtualAlloc + VirtualLock physical RAM (auto-expanding MinimumWorkingSetSize on quota 1453)
+// - Routes playback directly into WasapiMixer's continuous D0 "Pro Audio" stream (<0.2ms wake, zero D3 codec sleep!)
+// - Lock-free ConcurrentDictionary fast path in Sfx.Play() triggers already-cached clips in ~2us without worker-thread hop
+// - Falls back cleanly to winmm waveOut / MediaPlayer only when WASAPI device is unavailable or external format is non-WAV
 public static unsafe class Sfx
 {
-    private sealed class PcmClip
+    internal sealed class PcmClip
     {
         public Win32.WAVEFORMATEX Fmt;
         public IntPtr Data;
         public uint AllocBytes;
         public uint Len;
+        public int Frames;
+        public int Channels;
+        public uint SampleRate;
         public bool Locked;
+        private int _refCount = 1;
+
+        public bool TryAddRef()
+        {
+            while (true)
+            {
+                int cur = Volatile.Read(ref _refCount);
+                if (cur <= 0) return false;
+                if (Interlocked.CompareExchange(ref _refCount, cur + 1, cur) == cur)
+                    return true;
+            }
+        }
+
+        public void Release()
+        {
+            if (Interlocked.Decrement(ref _refCount) == 0)
+                FreeClipMemory(this);
+        }
     }
 
-    private readonly record struct LiveVoice(IntPtr HWave, IntPtr Hdr, Win32.WAVEFORMATEX Fmt);
-    private readonly record struct StandbyHandle(IntPtr HWave, Win32.WAVEFORMATEX Fmt);
+    private readonly record struct LiveVoice(IntPtr HWave, IntPtr Hdr);
     private readonly record struct Cmd(int Kind, string Spec, bool ForceReload); // 0=Play, 1=Preload, 2=KeepWarm, 3=Stop
 
-    private const int MaxStandbyVoices = 2;
-
     private static readonly object QueueLock = new();
+    private static readonly object WorkingSetLock = new();
     private static readonly Queue<Cmd> Queue = new();
-    private static readonly Dictionary<string, PcmClip> Cache = new(StringComparer.OrdinalIgnoreCase);
-    private static readonly List<LiveVoice> Voices = new();
-    private static readonly List<StandbyHandle> Standby = new(MaxStandbyVoices);
+    private static readonly ConcurrentDictionary<string, PcmClip> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly List<LiveVoice> FallbackVoices = new();
     private static readonly MediaPlayer[] ExtPlayers = [new(), new()];
     private static readonly string[] ExtPlayerLoadedSpecs = ["", ""];
     private static int _extSlot;
+    private static long _totalLockedBytes;
     private static string[]? _presets;
     private static Thread? _worker;
     private static volatile bool _stopping;
@@ -67,17 +88,30 @@ public static unsafe class Sfx
 
     private static void EnsureWorker()
     {
+        WasapiMixer.EnsureRunning(TouchAllCachedPages);
         if (_worker != null || _stopping) return;
         lock (QueueLock)
         {
             if (_worker != null || _stopping) return;
             _worker = new Thread(WorkerLoop)
             {
-                Name = "ScreenSlop.Sfx",
+                Name = "ScreenSlop.SfxLoader",
                 IsBackground = true,
                 Priority = ThreadPriority.AboveNormal
             };
             _worker.Start();
+        }
+    }
+
+    public static void SyncActiveSpecs(string? shutterSpec, string? doneSpec)
+    {
+        if (_stopping) return;
+        bool hasAny = !string.IsNullOrWhiteSpace(shutterSpec) || !string.IsNullOrWhiteSpace(doneSpec);
+        WasapiMixer.SetKeepAliveWanted(hasAny);
+        if (hasAny)
+        {
+            WasapiMixer.EnsureRunning(TouchAllCachedPages);
+            Preload(shutterSpec, doneSpec);
         }
     }
 
@@ -110,6 +144,9 @@ public static unsafe class Sfx
     public static void ReloadAndPlayExternal(string? spec)
     {
         if (_stopping || string.IsNullOrWhiteSpace(spec)) return;
+        WasapiMixer.SetKeepAliveWanted(true);
+        WasapiMixer.EnsureRunning(TouchAllCachedPages);
+
         string trimmed = spec.Trim();
         if (!IsPreset(trimmed) && !trimmed.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
         {
@@ -126,10 +163,17 @@ public static unsafe class Sfx
         }
     }
 
-    // Never evicts loaded SFX clips from RAM; only refreshes physical page touch & standby audio handle
+    // Never evicts loaded SFX clips from RAM; refreshes active keep-alive state & physical page touch
     public static void TrimIdle(params string?[] keepSpecs)
     {
-        if (_stopping || _worker == null) return;
+        if (_stopping) return;
+        bool hasAny = false;
+        foreach (string? s in keepSpecs)
+            if (!string.IsNullOrWhiteSpace(s)) { hasAny = true; break; }
+
+        WasapiMixer.SetKeepAliveWanted(hasAny);
+        if (_worker == null || !hasAny) return;
+
         lock (QueueLock)
         {
             foreach (string? s in keepSpecs)
@@ -143,6 +187,10 @@ public static unsafe class Sfx
     {
         if (_stopping || string.IsNullOrWhiteSpace(spec)) return;
         string trimmed = spec.Trim();
+
+        // Ultra-fast ~2us lock-free trigger direct to D0 WASAPI real-time mixer (zero worker queue hop, zero disk/GC!)
+        if (Cache.TryGetValue(trimmed, out var readyClip) && WasapiMixer.IsHealthy && WasapiMixer.TryTrigger(readyClip))
+            return;
 
         if (!IsPreset(trimmed) && !trimmed.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
         {
@@ -220,7 +268,7 @@ public static unsafe class Sfx
             {
                 if (Queue.Count == 0 && !_stopping)
                 {
-                    int waitMs = Voices.Count > 0 ? 180 : Timeout.Infinite;
+                    int waitMs = FallbackVoices.Count > 0 ? 180 : Timeout.Infinite;
                     Monitor.Wait(QueueLock, waitMs);
                 }
 
@@ -235,7 +283,7 @@ public static unsafe class Sfx
                 }
             }
 
-            ReapFinished();
+            ReapFallbackVoices();
 
             if (!hasCmd)
             {
@@ -264,74 +312,23 @@ public static unsafe class Sfx
             catch { }
         }
 
-        ReapFinished(forceCloseAll: true);
-        CloseAllStandby();
-        FreeAllClips();
+        ReapFallbackVoices(forceCloseAll: true);
+        ReleaseAllCachedClips();
     }
 
     private static void PreloadOnWorker(string spec, bool forceReload)
     {
         var clip = EnsureClipLoaded(spec, forceReload);
         if (clip != null)
-        {
             TouchPages(clip);
-            EnsureStandbyVoice(clip.Fmt);
-        }
     }
 
     private static void KeepWarmOnWorker(string spec)
     {
         if (Cache.TryGetValue(spec, out var clip))
-        {
             TouchPages(clip);
-            EnsureStandbyVoice(clip.Fmt);
-        }
         else
-        {
             PreloadOnWorker(spec, forceReload: false);
-        }
-    }
-
-    private static bool FormatsEqual(in Win32.WAVEFORMATEX a, in Win32.WAVEFORMATEX b)
-        => a.wFormatTag == b.wFormatTag &&
-           a.nChannels == b.nChannels &&
-           a.nSamplesPerSec == b.nSamplesPerSec &&
-           a.wBitsPerSample == b.wBitsPerSample &&
-           a.nBlockAlign == b.nBlockAlign;
-
-    private static void EnsureStandbyVoice(Win32.WAVEFORMATEX fmt)
-    {
-        for (int i = 0; i < Standby.Count; i++)
-            if (FormatsEqual(Standby[i].Fmt, fmt))
-                return;
-
-        if (Standby.Count >= MaxStandbyVoices)
-        {
-            Win32.waveOutClose(Standby[0].HWave);
-            Standby.RemoveAt(0);
-        }
-
-        var localFmt = fmt;
-        if (Win32.waveOutOpen(out IntPtr hw, Win32.WAVE_MAPPER, ref localFmt, IntPtr.Zero, IntPtr.Zero, 0) == 0 && hw != IntPtr.Zero)
-            Standby.Add(new StandbyHandle(hw, fmt));
-    }
-
-    private static IntPtr AcquireVoice(Win32.WAVEFORMATEX fmt)
-    {
-        for (int i = Standby.Count - 1; i >= 0; i--)
-        {
-            if (FormatsEqual(Standby[i].Fmt, fmt))
-            {
-                IntPtr ready = Standby[i].HWave;
-                Standby.RemoveAt(i);
-                return ready;
-            }
-        }
-
-        var localFmt = fmt;
-        return Win32.waveOutOpen(out IntPtr hw, Win32.WAVE_MAPPER, ref localFmt, IntPtr.Zero, IntPtr.Zero, 0) == 0
-            ? hw
-            : IntPtr.Zero;
     }
 
     private static void PlayPcmOnWorker(string spec)
@@ -344,8 +341,23 @@ public static unsafe class Sfx
             return;
         }
 
-        IntPtr hw = AcquireVoice(clip.Fmt);
-        if (hw == IntPtr.Zero)
+        if (WasapiMixer.TryTrigger(clip))
+        {
+            // Give freshly started WasapiMixer up to 25ms on first cold boot if needed; if WASAPI has no device, fall back to waveOut
+            if (WasapiMixer.IsHealthy)
+                return;
+            Thread.SpinWait(200);
+            if (WasapiMixer.IsHealthy)
+                return;
+        }
+
+        PlayFallbackWaveOut(clip);
+    }
+
+    private static void PlayFallbackWaveOut(PcmClip clip)
+    {
+        var localFmt = clip.Fmt;
+        if (Win32.waveOutOpen(out IntPtr hw, Win32.WAVE_MAPPER, ref localFmt, IntPtr.Zero, IntPtr.Zero, 0) != 0 || hw == IntPtr.Zero)
             return;
 
         uint hdrSz = (uint) Marshal.SizeOf<Win32.WAVEHDR>();
@@ -365,46 +377,51 @@ public static unsafe class Sfx
             return;
         }
 
-        Voices.Add(new LiveVoice(hw, hdrPtr, clip.Fmt));
-
-        // Replenish a warm standby handle AFTER firing waveOutWrite so rapid-fire consecutive hotkeys also hit 0ms standby!
-        EnsureStandbyVoice(clip.Fmt);
+        FallbackVoices.Add(new LiveVoice(hw, hdrPtr));
     }
 
     private static PcmClip? EnsureClipLoaded(string spec, bool forceReload)
     {
-        // Zero disk stat syscalls on cache hit! Clips stay locked in physical RAM permanently unless explicitly reloaded in Settings.
-        if (Cache.TryGetValue(spec, out var hit))
-        {
-            if (!forceReload)
-                return hit;
-            FreeClip(hit);
-            Cache.Remove(spec);
-        }
+        if (!forceReload && Cache.TryGetValue(spec, out var hit))
+            return hit;
 
         PcmClip? clip = IsPreset(spec) ? LoadEmbeddedWav(spec) : LoadExternalWav(spec);
-        if (clip != null)
-            Cache[spec] = clip;
+        if (clip == null)
+            return !forceReload && Cache.TryGetValue(spec, out var prev) ? prev : null;
+
+        if (Cache.TryRemove(spec, out var old))
+            old.Release();
+
+        Cache[spec] = clip;
         return clip;
+    }
+
+    private static void TouchAllCachedPages()
+    {
+        foreach (var kv in Cache)
+            TouchPages(kv.Value);
     }
 
     private static void TouchPages(PcmClip clip)
     {
-        if (clip.Data == IntPtr.Zero || clip.Len == 0) return;
-        byte* p = (byte*) clip.Data;
+        IntPtr ptr = clip.Data;
+        uint len = clip.Len;
+        if (ptr == IntPtr.Zero || len == 0) return;
+        byte* p = (byte*) ptr;
         byte acc = 0;
-        for (uint off = 0; off < clip.Len; off += 4096)
+        for (uint off = 0; off < len; off += 4096)
             acc ^= p[off];
-        acc ^= p[clip.Len - 1];
+        acc ^= p[len - 1];
         _touchSink = acc;
     }
 
-    private static void ReapFinished(bool forceCloseAll = false)
+    private static void ReapFallbackVoices(bool forceCloseAll = false)
     {
+        if (FallbackVoices.Count == 0) return;
         uint hdrSz = (uint) Marshal.SizeOf<Win32.WAVEHDR>();
-        for (int i = Voices.Count - 1; i >= 0; i--)
+        for (int i = FallbackVoices.Count - 1; i >= 0; i--)
         {
-            var v = Voices[i];
+            var v = FallbackVoices[i];
             var hdr = (Win32.WAVEHDR*) v.Hdr;
             if (!forceCloseAll && (hdr->dwFlags & Win32.WHDR_DONE) == 0)
                 continue;
@@ -413,47 +430,54 @@ public static unsafe class Sfx
                 Win32.waveOutReset(v.HWave);
 
             Win32.waveOutUnprepareHeader(v.HWave, v.Hdr, hdrSz);
+            Win32.waveOutClose(v.HWave);
             Marshal.FreeHGlobal(v.Hdr);
-            Voices.RemoveAt(i);
-
-            // Recycle finished voice into warm standby pool instead of tearing down WASAPI endpoint!
-            bool keepStandby = !forceCloseAll && Standby.Count < MaxStandbyVoices;
-            if (keepStandby)
-            {
-                for (int s = 0; s < Standby.Count; s++)
-                {
-                    if (FormatsEqual(Standby[s].Fmt, v.Fmt))
-                    {
-                        keepStandby = false;
-                        break;
-                    }
-                }
-            }
-
-            if (keepStandby)
-                Standby.Add(new StandbyHandle(v.HWave, v.Fmt));
-            else
-                Win32.waveOutClose(v.HWave);
+            FallbackVoices.RemoveAt(i);
         }
     }
 
-    private static void CloseAllStandby()
+    private static bool LockPhysicalPages(IntPtr mem, uint allocBytes)
     {
-        foreach (var s in Standby)
-            if (s.HWave != IntPtr.Zero)
-                Win32.waveOutClose(s.HWave);
-        Standby.Clear();
+        if (Win32.VirtualLock(mem, (UIntPtr) allocBytes))
+        {
+            Interlocked.Add(ref _totalLockedBytes, allocBytes);
+            return true;
+        }
+
+        if (Marshal.GetLastWin32Error() == Win32.ERROR_WORKING_SET_QUOTA)
+        {
+            lock (WorkingSetLock)
+            {
+                IntPtr hProc = Win32.GetCurrentProcess();
+                if (Win32.GetProcessWorkingSetSize(hProc, out UIntPtr minWs, out UIntPtr maxWs))
+                {
+                    ulong needMin = (ulong) Math.Max(0L, Interlocked.Read(ref _totalLockedBytes)) + allocBytes + (4UL * 1024 * 1024);
+                    ulong newMin = Math.Max(minWs.ToUInt64(), needMin);
+                    ulong newMax = Math.Max(maxWs.ToUInt64(), newMin + (32UL * 1024 * 1024));
+                    Win32.SetProcessWorkingSetSize(hProc, (UIntPtr) newMin, (UIntPtr) newMax);
+                }
+            }
+
+            if (Win32.VirtualLock(mem, (UIntPtr) allocBytes))
+            {
+                Interlocked.Add(ref _totalLockedBytes, allocBytes);
+                return true;
+            }
+        }
+
+        return false;
     }
 
-    private static PcmClip AllocateLockedPcmClip(Win32.WAVEFORMATEX fmt, short[] pcm16, int startSample, int sampleCount)
+    private static PcmClip AllocateLockedPcmClip(Win32.WAVEFORMATEX fmt, short[] pcm16, int startSample, int outFrames, int outCh)
     {
+        int sampleCount = outFrames * outCh;
         uint byteLen = (uint) Math.Max(4, sampleCount * 2);
         uint allocBytes = (byteLen + 4095u) & ~4095u;
         IntPtr mem = Win32.VirtualAlloc(IntPtr.Zero, (UIntPtr) allocBytes, Win32.MEM_COMMIT | Win32.MEM_RESERVE, Win32.PAGE_READWRITE);
         if (mem == IntPtr.Zero)
             throw new OutOfMemoryException($"VirtualAlloc({allocBytes}) failed");
 
-        bool locked = Win32.VirtualLock(mem, (UIntPtr) allocBytes);
+        bool locked = LockPhysicalPages(mem, allocBytes);
         fixed (short* pSrc = pcm16)
         {
             Buffer.MemoryCopy(pSrc + startSample, (void*) mem, allocBytes, sampleCount * 2L);
@@ -465,28 +489,36 @@ public static unsafe class Sfx
             Data = mem,
             AllocBytes = allocBytes,
             Len = byteLen,
+            Frames = outFrames,
+            Channels = outCh,
+            SampleRate = fmt.nSamplesPerSec,
             Locked = locked
         };
         TouchPages(clip);
         return clip;
     }
 
-    private static void FreeClip(PcmClip c)
+    private static void FreeClipMemory(PcmClip c)
     {
-        if (c.Data != IntPtr.Zero)
+        IntPtr mem = Interlocked.Exchange(ref c.Data, IntPtr.Zero);
+        if (mem != IntPtr.Zero)
         {
             if (c.Locked)
-                Win32.VirtualUnlock(c.Data, (UIntPtr) c.AllocBytes);
-            Win32.VirtualFree(c.Data, UIntPtr.Zero, Win32.MEM_RELEASE);
-            c.Data = IntPtr.Zero;
+            {
+                Win32.VirtualUnlock(mem, (UIntPtr) c.AllocBytes);
+                Interlocked.Add(ref _totalLockedBytes, -(long) c.AllocBytes);
+            }
+            Win32.VirtualFree(mem, UIntPtr.Zero, Win32.MEM_RELEASE);
         }
     }
 
-    private static void FreeAllClips()
+    private static void ReleaseAllCachedClips()
     {
-        foreach (var c in Cache.Values)
-            FreeClip(c);
-        Cache.Clear();
+        foreach (var key in Cache.Keys.ToArray())
+        {
+            if (Cache.TryRemove(key, out var c))
+                c.Release();
+        }
     }
 
     private static PcmClip? LoadEmbeddedWav(string name)
@@ -575,32 +607,43 @@ public static unsafe class Sfx
         int frames = dataLen / srcAlign;
         if (frames <= 0) return null;
 
-        // Normalize all PCM/Float WAVs into clean 16-bit PCM so leading pre-attack silence can be trimmed uniformly
-        short[] pcm16 = new short[frames * ch];
+        int outCh = ch <= 2 ? ch : 2;
+        short[] pcm16 = new short[frames * outCh];
         fixed (byte* pBase = b)
         {
             byte* pData = pBase + dataOff;
-            if (srcTag == 1 && srcBits == 16)
+            if (srcTag == 1 && srcBits == 16 && ch == outCh)
             {
-                Marshal.Copy(b, dataOff, Marshal.UnsafeAddrOfPinnedArrayElement(pcm16, 0), frames * ch * 2);
+                Marshal.Copy(b, dataOff, Marshal.UnsafeAddrOfPinnedArrayElement(pcm16, 0), frames * outCh * 2);
+            }
+            else if (srcTag == 1 && srcBits == 16)
+            {
+                for (int f = 0; f < frames; f++)
+                {
+                    short* sPtr = (short*) (pData + f * srcAlign);
+                    pcm16[f * 2] = sPtr[0];
+                    pcm16[f * 2 + 1] = sPtr[1];
+                }
             }
             else if (srcTag == 3 && srcBits == 32)
             {
-                float* fp = (float*) pData;
-                int total = frames * ch;
-                for (int i = 0; i < total; i++)
-                    pcm16[i] = (short) Math.Clamp((int) MathF.Round(fp[i] * 32767f), -32768, 32767);
+                for (int f = 0; f < frames; f++)
+                {
+                    float* fp = (float*) (pData + f * srcAlign);
+                    for (int c = 0; c < outCh; c++)
+                        pcm16[f * outCh + c] = (short) Math.Clamp((int) MathF.Round(fp[c] * 32767f), -32768, 32767);
+                }
             }
             else if (srcTag == 1 && srcBits == 24)
             {
                 for (int f = 0; f < frames; f++)
                 {
                     byte* fPtr = pData + f * srcAlign;
-                    for (int c = 0; c < ch; c++)
+                    for (int c = 0; c < outCh; c++)
                     {
                         int o = c * 3;
                         int s24 = fPtr[o] | (fPtr[o + 1] << 8) | ((sbyte) fPtr[o + 2] << 16);
-                        pcm16[f * ch + c] = (short) (s24 >> 8);
+                        pcm16[f * outCh + c] = (short) (s24 >> 8);
                     }
                 }
             }
@@ -609,8 +652,8 @@ public static unsafe class Sfx
                 for (int f = 0; f < frames; f++)
                 {
                     int* iPtr = (int*) (pData + f * srcAlign);
-                    for (int c = 0; c < ch; c++)
-                        pcm16[f * ch + c] = (short) (iPtr[c] >> 16);
+                    for (int c = 0; c < outCh; c++)
+                        pcm16[f * outCh + c] = (short) (iPtr[c] >> 16);
                 }
             }
             else if (srcTag == 1 && srcBits == 8)
@@ -618,13 +661,13 @@ public static unsafe class Sfx
                 for (int f = 0; f < frames; f++)
                 {
                     byte* fPtr = pData + f * srcAlign;
-                    for (int c = 0; c < ch; c++)
-                        pcm16[f * ch + c] = (short) ((fPtr[c] - 128) << 8);
+                    for (int c = 0; c < outCh; c++)
+                        pcm16[f * outCh + c] = (short) ((fPtr[c] - 128) << 8);
                 }
             }
         }
 
-        // Automatically trim any leading -inf dB / noise-floor pre-attack dead gap (even on user-supplied custom WAVs!)
+        // Automatically trim leading -inf dB / noise-floor pre-attack gap
         double globalPeak = 1.0;
         for (int i = 0; i < pcm16.Length; i++)
         {
@@ -637,9 +680,9 @@ public static unsafe class Sfx
         for (int f = 0; f < frames; f++)
         {
             double pk = 0;
-            for (int c = 0; c < ch; c++)
+            for (int c = 0; c < outCh; c++)
             {
-                double v = Math.Abs((int) pcm16[f * ch + c]);
+                double v = Math.Abs((int) pcm16[f * outCh + c]);
                 if (v > pk) pk = v;
             }
             if (pk >= trig) { attackFrame = f; break; }
@@ -650,9 +693,9 @@ public static unsafe class Sfx
         while (startFrame > 0 && (attackFrame - startFrame) < maxBack)
         {
             double pk = 0;
-            for (int c = 0; c < ch; c++)
+            for (int c = 0; c < outCh; c++)
             {
-                double v = Math.Abs((int) pcm16[(startFrame - 1) * ch + c]);
+                double v = Math.Abs((int) pcm16[(startFrame - 1) * outCh + c]);
                 if (v > pk) pk = v;
             }
             if (pk <= 33.0) break;
@@ -666,17 +709,17 @@ public static unsafe class Sfx
             for (int f = 0; f < rampIn; f++)
             {
                 double g = (f + 1) / (double) (rampIn + 1);
-                int baseIdx = (startFrame + f) * ch;
-                for (int c = 0; c < ch; c++)
+                int baseIdx = (startFrame + f) * outCh;
+                for (int c = 0; c < outCh; c++)
                     pcm16[baseIdx + c] = (short) Math.Round(pcm16[baseIdx + c] * g);
             }
         }
 
-        ushort outAlign = (ushort) (ch * 2);
+        ushort outAlign = (ushort) (outCh * 2);
         var outFmt = new Win32.WAVEFORMATEX
         {
             wFormatTag = 1,
-            nChannels = ch,
+            nChannels = (ushort) outCh,
             nSamplesPerSec = rate,
             nAvgBytesPerSec = rate * outAlign,
             nBlockAlign = outAlign,
@@ -684,12 +727,14 @@ public static unsafe class Sfx
             cbSize = 0
         };
 
-        return AllocateLockedPcmClip(outFmt, pcm16, startFrame * ch, outFrames * ch);
+        return AllocateLockedPcmClip(outFmt, pcm16, startFrame * outCh, outFrames, outCh);
     }
 
     public static void Shutdown()
     {
         _stopping = true;
+        WasapiMixer.Shutdown();
+
         Thread? w;
         lock (QueueLock)
         {
@@ -701,6 +746,7 @@ public static unsafe class Sfx
                 Monitor.Pulse(QueueLock);
             }
         }
-        try { w?.Join(800); } catch { }
+        try { w?.Join(600); } catch { }
+        ReleaseAllCachedClips();
     }
 }

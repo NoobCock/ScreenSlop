@@ -114,6 +114,7 @@ public partial class OutputPage : SettingsPage
             if (_syncingSfx || CmbSfxShutter.SelectedItem is not ComboBoxItem it) return;
             string spec = it.Tag as string ?? "";
             SaveUi(c => c.SfxShutter = spec);
+            Sfx.SyncActiveSpecs(App.Inst.Config.SfxShutter, App.Inst.Config.SfxDone);
             Sfx.Play(spec);
             App.Inst.NotifyActivity();
         };
@@ -123,6 +124,7 @@ public partial class OutputPage : SettingsPage
             if (_syncingSfx || CmbSfxDone.SelectedItem is not ComboBoxItem it) return;
             string spec = it.Tag as string ?? "";
             SaveUi(c => c.SfxDone = spec);
+            Sfx.SyncActiveSpecs(App.Inst.Config.SfxShutter, App.Inst.Config.SfxDone);
             Sfx.Play(spec);
             App.Inst.NotifyActivity();
         };
@@ -282,6 +284,7 @@ public partial class OutputPage : SettingsPage
         App.Inst.Config.Save();
         _syncingSfx = false;
 
+        Sfx.SyncActiveSpecs(App.Inst.Config.SfxShutter, App.Inst.Config.SfxDone);
         Sfx.ReloadAndPlayExternal(path);
         App.Inst.NotifyActivity();
     }
