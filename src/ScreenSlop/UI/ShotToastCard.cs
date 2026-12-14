@@ -77,7 +77,7 @@ internal sealed partial class ShotToastWin
             immediateGpuBmp = BuildMirrorPaddedThumbFromPtr(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, padPx: 0);
 
         var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, hasFile,
-            out var targetA, out var targetB, out var imgVis, out var veil, out var borderBr, out var blurFx, out double startBlur);
+            out var targetA, out var targetB, out var imgVis, out var veil, out var borderBr);
 
         double cardW = mode == 1 ? imgW + 9 : imgW;
         double cardH = mode == 1 ? imgH + 9 : imgH;
@@ -103,8 +103,6 @@ internal sealed partial class ShotToastWin
             PadPx = padPx,
             WhiteVeil = veil,
             OuterBorderBrush = borderBr,
-            BlurFx = blurFx,
-            StartBlurRadius = startBlur,
             CardW = cardW,
             CardH = cardH,
             EffW = cardW * u,
@@ -200,8 +198,7 @@ internal sealed partial class ShotToastWin
     private static FrameworkElement BuildCardVisual(
         int mode, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad, bool hasFile,
         out DependencyObject? targetA, out DependencyObject? targetB,
-        out Image? imgVis, out Rectangle? veil, out SolidColorBrush? borderBr,
-        out BlurEffect? blurFx, out double startBlur)
+        out Image? imgVis, out Rectangle? veil, out SolidColorBrush? borderBr)
     {
         _ = hasFile;
         string tip = ResolveClickTooltip();
@@ -209,20 +206,22 @@ internal sealed partial class ShotToastWin
         imgVis = null;
         veil = null;
         borderBr = null;
-        blurFx = null;
-        startBlur = 0;
 
         if (mode == 1)
         {
-            startBlur = Math.Clamp(Math.Min(imgW, imgH) * 0.19, 13.0, 28.0);
-
             // Plain hardware Image backed by pre-mirror-padded single-tile thumbnail (NO ImageBrush TileMode.FlipXY CPU fallback!)
             var img = new Image
             {
                 Width = imgW + iosPad * 2.0,
                 Height = imgH + iosPad * 2.0,
                 Stretch = Stretch.Fill,
-                Visibility = Visibility.Collapsed, // completely covered by WhiteVeil during 4K shrink -> zero early texture work
+                Visibility = Visibility.Collapsed,
+                Effect = new BlurEffect
+                {
+                    Radius = Math.Clamp(Math.Min(imgW, imgH) * 0.19, 13.0, 28.0),
+                    KernelType = KernelType.Gaussian,
+                    RenderingBias = RenderingBias.Performance
+                },
                 SnapsToDevicePixels = false
             };
             Canvas.SetLeft(img, -iosPad);
@@ -251,12 +250,6 @@ internal sealed partial class ShotToastWin
             innerHost.Children.Add(whiteVeil);
 
             var bdrBrush = new SolidColorBrush(Color.FromArgb(98, 0, 0, 0)) { Opacity = 0.0 };
-            blurFx = new BlurEffect
-            {
-                Radius = startBlur,
-                KernelType = KernelType.Gaussian,
-                RenderingBias = RenderingBias.Performance
-            };
 
             targetA = img;
             targetB = null;

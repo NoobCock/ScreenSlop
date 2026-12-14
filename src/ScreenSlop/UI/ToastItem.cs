@@ -2,7 +2,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using System.Windows.Media.Effects;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
@@ -31,8 +31,7 @@ internal sealed class ToastItem
     internal int InnerPxW, InnerPxH, PadPx;
     internal Rectangle? WhiteVeil;
     internal SolidColorBrush? OuterBorderBrush;
-    internal BlurEffect? BlurFx;
-    internal double StartBlurRadius;
+    internal Clock? FocusClock;
 
     internal readonly ScaleTransform AnimSc = new(1, 1);
     internal readonly ScaleTransform DeckSc = new(1, 1);
@@ -88,7 +87,8 @@ internal sealed class ToastItem
         DeckTr.BeginAnimation(TranslateTransform.YProperty, null);
         WhiteVeil?.BeginAnimation(UIElement.OpacityProperty, null);
         OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty, null);
-        BlurFx?.BeginAnimation(BlurEffect.RadiusProperty, null);
+        FocusClock?.Controller?.Remove();
+        FocusClock = null;
 
         Card.CacheMode = null;
         if (ImgVisual != null)

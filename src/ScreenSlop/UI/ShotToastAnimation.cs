@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
@@ -38,7 +39,7 @@ internal sealed partial class ShotToastWin
 
         var flyDelay = TimeSpan.FromMilliseconds(16);
         var flyDur = TimeSpan.FromMilliseconds(600);
-        var shrinkTotal = TimeSpan.FromMilliseconds(616);
+        var flashLead = TimeSpan.FromMilliseconds(120);
         var emphDecel = Md3DecelEase.Shared;
 
         item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty,
@@ -58,11 +59,10 @@ internal sealed partial class ShotToastWin
                 EasingFunction = emphDecel
             });
 
-        // Keep flash bright white all the way until shrunk to 1.0x target size (pure single-quad GPU BitmapCache during 4K shrink),
-        // then drop cache, reveal the tiny pre-mirror-padded GPU thumbnail, and recover brightness + Gaussian de-blur.
+        // Reveal the blurred thumbnail just before landing, then bring it into focus.
         if (item.WhiteVeil != null)
         {
-            var holdWhite = new DoubleAnimation(1.0, 0.96, shrinkTotal);
+            var holdWhite = new DoubleAnimation(1.0, 0.96, flyDelay + flyDur - flashLead);
             holdWhite.Completed += (_, _) =>
             {
                 if (item.Closing) return;
@@ -83,22 +83,7 @@ internal sealed partial class ShotToastWin
                     item.ImgVisual.Visibility = Visibility.Visible;
                 }
 
-                if (item.ImgVisual != null && item.BlurFx != null)
-                {
-                    item.ImgVisual.Effect = item.BlurFx;
-                    var deblur = new DoubleAnimation(item.StartBlurRadius, 0.0, TimeSpan.FromMilliseconds(680))
-                    {
-                        EasingFunction = emphDecel
-                    };
-                    deblur.Completed += (_, _) =>
-                    {
-                        if (item.ImgVisual != null)
-                            item.ImgVisual.Effect = null;
-                        if (!item.Closing)
-                            PromoteHighQualityScaling(item);
-                    };
-                    item.BlurFx.BeginAnimation(BlurEffect.RadiusProperty, deblur);
-                }
+                StartFocus(item, flashLead);
 
                 var fadeWhite = new DoubleAnimation(0.96, 0.0, TimeSpan.FromMilliseconds(630))
                 {
@@ -113,6 +98,71 @@ internal sealed partial class ShotToastWin
             };
             item.WhiteVeil.BeginAnimation(UIElement.OpacityProperty, holdWhite);
         }
+    }
+
+    private static void StartFocus(ToastItem item, TimeSpan delay)
+    {
+        if (item.ImgVisual is not { Parent: Canvas host, Effect: BlurEffect blur } img) return;
+
+        // WPF truncates Gaussian radii to integers. Blend adjacent kernels on the same thumbnail.
+        double start = Math.Floor(blur.Radius);
+        var next = blur.Clone();
+        var layer = new Image
+        {
+            Source = img.Source,
+            Width = img.Width,
+            Height = img.Height,
+            Stretch = img.Stretch,
+            Effect = next,
+            Opacity = 0,
+            IsHitTestVisible = false
+        };
+        Canvas.SetLeft(layer, Canvas.GetLeft(img));
+        Canvas.SetTop(layer, Canvas.GetTop(img));
+        host.Children.Insert(host.Children.IndexOf(img) + 1, layer);
+
+        var focus = new ParallelTimeline(delay, TimeSpan.FromMilliseconds(900))
+        {
+            AccelerationRatio = 0.9,
+            DecelerationRatio = 0.1
+        };
+        focus.CurrentTimeInvalidated += (sender, _) =>
+        {
+            if (sender is not Clock { CurrentProgress: double t } || item.Closing) return;
+            // Spend more time on small radii, where a single step brings text into focus.
+            double radius = start * (1.0 - t) / (1.0 + start * t / 2.0);
+            if (radius > 2.0)
+            {
+                double lo = Math.Floor(radius);
+                if (blur.Radius != lo)
+                {
+                    blur.Radius = lo;
+                    next.Radius = lo + 1;
+                }
+                layer.Opacity = radius - lo;
+            }
+            else
+            {
+                // Finish on the unfiltered thumbnail so removing the effect cannot change sharpness.
+                if (layer.Effect != null)
+                {
+                    blur.Radius = 2.0;
+                    layer.Effect = null;
+                    RenderOptions.SetBitmapScalingMode(layer, BitmapScalingMode.HighQuality);
+                }
+                layer.Opacity = 1.0 - radius / 2.0;
+            }
+        };
+        focus.RemoveRequested += (_, _) => host.Children.Remove(layer);
+        focus.Completed += (_, _) =>
+        {
+            if (item.Closing) return;
+            host.Children.Remove(layer);
+            img.Effect = null;
+            item.FocusClock = null;
+            PromoteHighQualityScaling(item);
+        };
+        item.FocusClock = focus.CreateClock();
     }
 
     private void StartPhotoAnim(ToastItem item, double u, bool wasEmpty)
