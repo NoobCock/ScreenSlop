@@ -17,6 +17,7 @@ namespace ScreenSlop;
 public partial class MainWindow : Window
 {
     public IntPtr Hwnd { get; private set; }
+    public bool IsRecordingHotkey => _recSlot != 0;
     private IntPtr _savedImc;
     private int _recSlot; // 0=none, 1=region, 2=full, 3=active
     private bool _loading;
@@ -63,24 +64,13 @@ public partial class MainWindow : Window
         Hwnd = new WindowInteropHelper(this).Handle;
         HwndSource.FromHwnd(Hwnd)?.AddHook(WndProc);
         Win32.SetExcludeFromCapture(Hwnd, App.Inst.Config.ExcludeSelf);
-        RefreshHotkeys();
-    }
-
-    public void EnsureHwnd()
-    {
-        if (Hwnd == IntPtr.Zero)
-            new WindowInteropHelper(this).EnsureHandle();
+        SyncHotkeyBadges();
     }
 
     protected override void OnClosing(CancelEventArgs e)
     {
-        if (!App.Inst.Exiting)
-        {
-            e.Cancel = true;
-            CancelRec();
-            Hide();
-            return;
-        }
+        CancelRec();
+        _varFlyout.Hide(animate: false);
         base.OnClosing(e);
     }
 
@@ -504,7 +494,8 @@ public partial class MainWindow : Window
         SwAnimOverlay.Click += (_, _) => SaveUi(c => c.AnimOverlay = SwAnimOverlay.IsChecked == true);
         CmbShotAnim.SelectionChanged += (_, _) =>
         {
-            SaveUi(c => c.ShotAnim = Math.Clamp(CmbShotAnim.SelectedIndex, 0, 2));
+            int mode = Math.Clamp(CmbShotAnim.SelectedIndex, 0, 2);
+            SaveUi(c => c.ShotAnim = mode);
             SyncShotAnimSubUi();
         };
 
@@ -570,6 +561,7 @@ public partial class MainWindow : Window
             string spec = it.Tag as string ?? "";
             SaveUi(c => c.SfxShutter = spec);
             Sfx.Play(spec);
+            App.Inst.NotifyActivity();
         };
 
         CmbSfxDone.SelectionChanged += (_, _) =>
@@ -578,6 +570,7 @@ public partial class MainWindow : Window
             string spec = it.Tag as string ?? "";
             SaveUi(c => c.SfxDone = spec);
             Sfx.Play(spec);
+            App.Inst.NotifyActivity();
         };
 
         BtnPlayShutter.Click += (_, _) => Sfx.Play(App.Inst.Config.SfxShutter);
@@ -950,6 +943,7 @@ public partial class MainWindow : Window
         _loading = false;
 
         Sfx.Play(path);
+        App.Inst.NotifyActivity();
     }
 
     private void SaveUi(Action<Cfg> mut)
@@ -964,7 +958,7 @@ public partial class MainWindow : Window
     {
         if (_recSlot == slot) { CancelRec(); return; }
         _recSlot = slot;
-        Hk.UnbindAll(Hwnd);
+        Hk.UnbindAll(App.Inst.MsgHwnd);
         if (Hwnd != IntPtr.Zero)
         {
             var prev = Win32.ImmAssociateContext(Hwnd, IntPtr.Zero);
@@ -993,10 +987,11 @@ public partial class MainWindow : Window
         RefreshHotkeys();
     }
 
-    public void RefreshHotkeys()
+    public void RefreshHotkeys() => App.Inst.RefreshHotkeys();
+
+    public void SyncHotkeyBadges()
     {
-        if (Hwnd == IntPtr.Zero) return;
-        var (rOk, fOk, aOk) = Hk.ApplyAll(Hwnd, App.Inst.Config);
+        var (rOk, fOk, aOk) = App.Inst.HkStatus;
         BadgeErrRegion.Visibility = rOk ? Visibility.Collapsed : Visibility.Visible;
         BadgeErrFull.Visibility = fOk ? Visibility.Collapsed : Visibility.Visible;
         BadgeErrActive.Visibility = aOk ? Visibility.Collapsed : Visibility.Visible;
@@ -1014,25 +1009,6 @@ public partial class MainWindow : Window
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (Program.WakeMsg != 0 && msg == Program.WakeMsg)
-        {
-            Dispatcher.BeginInvoke(() => App.Inst.ShowMain());
-            handled = true;
-            return IntPtr.Zero;
-        }
-
-        if (msg == Win32.WM_DISPLAYCHANGE)
-        {
-            Dispatcher.BeginInvoke(OnDisplayMetricsChanged);
-        }
-
-        if (msg == Win32.WM_TRAY)
-        {
-            Dispatcher.BeginInvoke(() => App.Inst.TrayIcon?.HandleTrayMsg(lParam));
-            handled = true;
-            return IntPtr.Zero;
-        }
-
         if (_recSlot != 0)
         {
             bool isDown = msg is Win32.WM_KEYDOWN or Win32.WM_SYSKEYDOWN;
@@ -1064,22 +1040,6 @@ public partial class MainWindow : Window
                     return IntPtr.Zero;
                 }
             }
-        }
-
-        if (msg == Win32.WM_HOTKEY && _recSlot == 0)
-        {
-            handled = true;
-            int hkId = wParam.ToInt32();
-            int mode = hkId switch
-            {
-                Hk.ID_REGION => 0,
-                Hk.ID_FULL => 1,
-                Hk.ID_ACTIVE => 2,
-                _ => -1
-            };
-            if (mode >= 0)
-                Dispatcher.BeginInvoke(() => _ = App.Inst.TriggerCaptureAsync(mode, fromPanel: false));
-            return IntPtr.Zero;
         }
 
         return IntPtr.Zero;

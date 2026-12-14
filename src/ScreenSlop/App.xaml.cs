@@ -2,6 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
+using System.Runtime;
+using System.Runtime.CompilerServices;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls.Primitives;
@@ -35,7 +37,7 @@ public sealed class AnimGate : INotifyPropertyChanged
 
 public partial class App : Application, INotifyPropertyChanged
 {
-    private const int MaxIdleOverlays = 2;
+    private const int MaxIdleOverlays = 1;
     private static readonly Uri FluentDarkUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml", UriKind.Absolute);
     private static readonly Uri FluentLightUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Light.xaml", UriKind.Absolute);
 
@@ -43,6 +45,8 @@ public partial class App : Application, INotifyPropertyChanged
     public static App? TryInst => Current as App;
     public Cfg Config { get; private set; } = new();
     public MainWindow? MainWin { get; private set; }
+    public IntPtr MsgHwnd { get; private set; }
+    public (bool RegionOk, bool FullOk, bool ActiveOk) HkStatus { get; private set; } = (true, true, true);
     public bool Exiting { get; private set; }
     public bool IsDarkTheme { get; private set; } = true;
 
@@ -51,9 +55,11 @@ public partial class App : Application, INotifyPropertyChanged
 
     internal Tray? TrayIcon { get; private set; }
 
+    private HwndSource? _msgHost;
     private readonly List<OverlayWin> _overlayStack = new();
     private readonly Stack<OverlayWin> _idleOverlays = new();
     private readonly HashSet<IntPtr> _openPopupHwnds = new();
+    private DispatcherTimer? _idleTrimTimer;
     private bool _spawning;
     private bool _restorePanelOnEmpty;
 
@@ -72,24 +78,133 @@ public partial class App : Application, INotifyPropertyChanged
         SystemEvents.UserPreferenceChanged += OnSysPrefChanged;
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
-        MainWin = new MainWindow();
+        // Dedicated hidden 0x0 visual-less Win32 host owns Tray, Hotkeys, WakeMsg, and WM_DISPLAYCHANGE:
+        // zero D3D swapchain, zero EnsureHandle() corruption on MainWindow!
+        CreateMsgHost();
+        TrayIcon = new Tray(MsgHwnd);
+        RefreshHotkeys();
+
+        // Preload configured SFX & warm winmm audio driver off-thread immediately so hotkey #1 has 0ms audio stall
+        Sfx.Preload(Config.SfxShutter, Config.SfxDone);
+
+        _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _idleTrimTimer.Tick += (_, _) => RunIdleTrim();
+
         bool startHidden = Program.CmdArgs.Contains("--tray") || Config.StartMinimized;
         if (!startHidden)
-            MainWin.Show();
-        else
-            MainWin.EnsureHwnd();
+            ShowMain();
+    }
 
-        TrayIcon = new Tray(MainWin.Hwnd);
-        MainWin.Icon = TrayIcon.IconImage;
-        ApplyCaptureExclusion();
-
-        // pre-warm first pooled frame + first resident overlay HWND in background so hotkey #1 is 0ms instant
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, () =>
+    private void CreateMsgHost()
+    {
+        var p = new HwndSourceParameters("ScreenSlopMsgHost")
         {
-            Shot.Preallocate();
-            if (_idleOverlays.Count == 0 && !Exiting)
-                _idleOverlays.Push(CreateWarmOverlay());
-            ShotToastWin.WarmUpPool();
+            PositionX = 0,
+            PositionY = 0,
+            Width = 0,
+            Height = 0,
+            WindowStyle = unchecked((int) Win32.WS_POPUP),
+            ExtendedWindowStyle = (int) (Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE)
+        };
+        _msgHost = new HwndSource(p);
+        MsgHwnd = _msgHost.Handle;
+        _msgHost.AddHook(MsgWndProc);
+    }
+
+    private IntPtr MsgWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (Program.WakeMsg != 0 && msg == Program.WakeMsg)
+        {
+            Dispatcher.BeginInvoke(ShowMain);
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        if (msg == Win32.WM_DISPLAYCHANGE)
+        {
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (Config.ClampPreviewSizes(out _)) Config.Save();
+                MainWin?.OnDisplayMetricsChanged();
+            });
+        }
+
+        if (msg == Win32.WM_TRAY)
+        {
+            Dispatcher.BeginInvoke(() => TrayIcon?.HandleTrayMsg(lParam));
+            handled = true;
+            return IntPtr.Zero;
+        }
+
+        if (msg == Win32.WM_HOTKEY && (MainWin == null || !MainWin.IsRecordingHotkey))
+        {
+            handled = true;
+            int hkId = wParam.ToInt32();
+            int mode = hkId switch
+            {
+                Hk.ID_REGION => 0,
+                Hk.ID_FULL => 1,
+                Hk.ID_ACTIVE => 2,
+                _ => -1
+            };
+            if (mode >= 0)
+                Dispatcher.BeginInvoke(() => _ = TriggerCaptureAsync(mode, fromPanel: false));
+            return IntPtr.Zero;
+        }
+
+        return IntPtr.Zero;
+    }
+
+    public void RefreshHotkeys()
+    {
+        if (MsgHwnd == IntPtr.Zero) return;
+        HkStatus = Hk.ApplyAll(MsgHwnd, Config);
+        MainWin?.SyncHotkeyBadges();
+    }
+
+    public void NotifyActivity()
+    {
+        if (Exiting) return;
+        var disp = Dispatcher;
+        if (disp == null) return;
+        if (!disp.CheckAccess())
+        {
+            disp.BeginInvoke(NotifyActivity);
+            return;
+        }
+        if (_idleTrimTimer != null)
+        {
+            _idleTrimTimer.Stop();
+            _idleTrimTimer.Start();
+        }
+    }
+
+    private void RunIdleTrim()
+    {
+        _idleTrimTimer?.Stop();
+        if (Exiting) return;
+
+        if (_overlayStack.Count > 0 || ShotToastWin.HasActiveItems || Exporter.HasPendingJobs)
+        {
+            _idleTrimTimer?.Start();
+            return;
+        }
+
+        // Release idle full-screen D3D9 swapchains + GDI/VirtualAlloc capture buffers back to Windows
+        while (_idleOverlays.Count > 0)
+            _idleOverlays.Pop().ForceClose();
+        ShotToastWin.TrimIdle();
+        Shot.TrimIdle();
+        Sfx.TrimIdle(Config.SfxShutter, Config.SfxDone);
+
+        // Flush WPF/WIC/D3D9 finalizable handles off the STA UI thread so dead native buffers actually return to Windows
+        _ = Task.Run(() =>
+        {
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+            GC.WaitForPendingFinalizers();
+            GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(2, GCCollectionMode.Aggressive, blocking: true, compacting: true);
         });
     }
 
@@ -113,7 +228,11 @@ public partial class App : Application, INotifyPropertyChanged
 
     private void OnDisplaySettingsChanged(object? sender, EventArgs e)
     {
-        Dispatcher.BeginInvoke(() => MainWin?.OnDisplayMetricsChanged());
+        Dispatcher.BeginInvoke(() =>
+        {
+            if (Config.ClampPreviewSizes(out _)) Config.Save();
+            MainWin?.OnDisplayMetricsChanged();
+        });
     }
 
     public void NotifyAnimChanged()
@@ -140,12 +259,14 @@ public partial class App : Application, INotifyPropertyChanged
         }
     }
 
-    private readonly HashSet<Popup> _wiredPopups = new();
+    private readonly ConditionalWeakTable<Popup, object> _wiredPopups = new();
+    private static readonly object PopupSentinel = new();
 
     public void AttachPopupExclusion(Popup pop)
     {
-        if (_wiredPopups.Add(pop))
+        if (!_wiredPopups.TryGetValue(pop, out _))
         {
+            _wiredPopups.Add(pop, PopupSentinel);
             pop.Opened += (_, _) => ApplyPopupAffinity(pop);
             pop.Closed += (_, _) =>
             {
@@ -226,12 +347,31 @@ public partial class App : Application, INotifyPropertyChanged
 
     public void ShowMain()
     {
-        if (MainWin == null) return;
-        if (!MainWin.IsVisible) MainWin.Show();
-        if (MainWin.WindowState == WindowState.Minimized)
-            MainWin.WindowState = WindowState.Normal;
+        if (Exiting) return;
+        if (MainWin == null)
+        {
+            var win = new MainWindow();
+            if (TrayIcon != null)
+                win.Icon = TrayIcon.IconImage;
+            win.Closed += (_, _) =>
+            {
+                if (ReferenceEquals(MainWin, win))
+                    MainWin = null;
+                NotifyActivity();
+            };
+            MainWin = win;
+            win.Show();
+        }
+        else
+        {
+            if (!MainWin.IsVisible) MainWin.Show();
+            if (MainWin.WindowState == WindowState.Minimized)
+                MainWin.WindowState = WindowState.Normal;
+        }
+
         MainWin.Activate();
-        Win32.SetForegroundWindow(MainWin.Hwnd);
+        if (MainWin.Hwnd != IntPtr.Zero)
+            Win32.SetForegroundWindow(MainWin.Hwnd);
     }
 
     public void NotifyUser(string text) => TrayIcon?.Notify(text);
@@ -240,9 +380,10 @@ public partial class App : Application, INotifyPropertyChanged
     {
         if (Exiting) return;
         Exiting = true;
+        _idleTrimTimer?.Stop();
         SystemEvents.UserPreferenceChanged -= OnSysPrefChanged;
         SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-        if (MainWin != null) Hk.UnbindAll(MainWin.Hwnd);
+        if (MsgHwnd != IntPtr.Zero) Hk.UnbindAll(MsgHwnd);
 
         foreach (var ov in _overlayStack.ToArray()) ov.ForceClose();
         _overlayStack.Clear();
@@ -255,6 +396,9 @@ public partial class App : Application, INotifyPropertyChanged
         TrayIcon?.Dispose();
         Sfx.Shutdown();
         MainWin?.Close();
+        try { _msgHost?.Dispose(); } catch { }
+        _msgHost = null;
+        MsgHwnd = IntPtr.Zero;
         Shutdown();
     }
 
@@ -272,10 +416,14 @@ public partial class App : Application, INotifyPropertyChanged
         {
             _overlayStack[^1].RestoreTopFocus();
         }
-        else if (_restorePanelOnEmpty)
+        else
         {
-            _restorePanelOnEmpty = false;
-            ShowMain();
+            NotifyActivity();
+            if (_restorePanelOnEmpty)
+            {
+                _restorePanelOnEmpty = false;
+                ShowMain();
+            }
         }
     }
 
@@ -326,7 +474,6 @@ public partial class App : Application, INotifyPropertyChanged
     // mode: 0 = stackable interactive region/window, 1 = direct fullscreen, 2 = direct active window
     public async Task TriggerCaptureAsync(int mode, bool fromPanel)
     {
-        // Fast parallel hotkey lane for PrtScn / Alt+PrtScn: never blocked by _spawning or ongoing background WebP/AVIF encodes
         if (!fromPanel && mode is 1 or 2)
         {
             TriggerFastDirectHotkey(mode);
@@ -339,7 +486,6 @@ public partial class App : Application, INotifyPropertyChanged
 
         try
         {
-            // Only physically hide MainWin when entering interactive region drag so user can see windows underneath
             if (fromPanel && mode == 0 && MainWin is { IsVisible: true })
             {
                 hidPanelNow = true;
@@ -386,7 +532,7 @@ public partial class App : Application, INotifyPropertyChanged
             else
             {
                 PxRect? ovBox = prevTop?.CurrentBox is { Empty: false } ob ? ob : null;
-                var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, needPreviewBmp: Config.ShotAnim is 1 or 2, includeCursor: Config.CaptureCursor);
+                var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
                 Sfx.Play(Config.SfxShutter);
                 _ = Exporter.DispatchFastGrabOutput(grab, Config);
 
@@ -407,7 +553,7 @@ public partial class App : Application, INotifyPropertyChanged
         IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
         IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
         PxRect? ovBox = TopOverlay?.CurrentBox is { Empty: false } ob ? ob : null;
-        var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, needPreviewBmp: Config.ShotAnim is 1 or 2, includeCursor: Config.CaptureCursor);
+        var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
         Sfx.Play(Config.SfxShutter);
         _ = Exporter.DispatchFastGrabOutput(grab, Config);
 

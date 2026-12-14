@@ -90,16 +90,14 @@ public partial class ScrollEditWin : Window
         win.Activate();
     }
 
-    public static void OpenFromBitmap(BitmapSource bmp, PxRect globalRc)
+    public static unsafe void OpenFromBitmap(BitmapSource bmp, PxRect globalRc)
     {
         int w = Math.Max(1, bmp.PixelWidth);
         int h = Math.Max(1, bmp.PixelHeight);
         int stride = w * 4;
-        byte[] bgra = new byte[h * stride];
         var src = bmp.Format == PixelFormats.Bgra32 || bmp.Format == PixelFormats.Pbgra32
             ? bmp
             : new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
-        src.CopyPixels(bgra, stride, 0);
 
         var pt = new Win32.POINT { X = globalRc.X + w / 2, Y = globalRc.Y + h / 2 };
         IntPtr hMon = Win32.MonitorFromPoint(pt, Win32.MONITOR_DEFAULTTONEAREST);
@@ -107,7 +105,9 @@ public partial class ScrollEditWin : Window
         if (hMon != IntPtr.Zero && Win32.GetDpiForMonitor(hMon, Win32.MDT_EFFECTIVE_DPI, out uint dx, out _) == 0 && dx > 0)
             sc = dx / 96.0;
 
-        var shot = Shot.FromStandaloneBgra(bgra, w, h, globalRc.X, globalRc.Y, sc, hMon);
+        using var raw = RawBuf.Rent(h * stride);
+        src.CopyPixels(Int32Rect.Empty, raw.Handle, raw.Length, stride);
+        var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon);
         Open(shot, hMon);
     }
 
@@ -165,8 +165,14 @@ public partial class ScrollEditWin : Window
         Closed += (_, _) =>
         {
             OpenWindows.Remove(this);
+            var deadShots = new HashSet<Shot> { _shot };
+            foreach (var h in _undo) deadShots.Add(h.Shot);
+            foreach (var h in _redo) deadShots.Add(h.Shot);
+            _items.Clear();
             _undo.Clear();
             _redo.Clear();
+            foreach (var s in deadShots) s.Release();
+            App.TryInst?.NotifyActivity();
         };
     }
 

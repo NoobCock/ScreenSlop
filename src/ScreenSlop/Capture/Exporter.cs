@@ -1,14 +1,13 @@
 using System;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using ImageMagick;
 
 namespace ScreenSlop;
 
@@ -22,6 +21,8 @@ public static class Exporter
     private static long _latestClipSeq;
     private static long _committedClipSeq;
 
+    public static bool HasPendingJobs => !InFlight.IsEmpty;
+
     public static RenderTargetBitmap RenderFinal(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items)
     {
         rc = rc.Clamp(shot.W, shot.H);
@@ -32,7 +33,7 @@ public static class Exporter
         using (var dc = dv.RenderOpen())
         {
             dc.PushTransform(new TranslateTransform(-rc.X, -rc.Y));
-            dc.DrawImage(shot.Bmp, new System.Windows.Rect(0, 0, shot.W, shot.H));
+            dc.DrawImage(shot.Bmp, new Rect(0, 0, shot.W, shot.H));
             foreach (var it in items)
                 it.Draw(dc, shot, 1.0);
             dc.Pop();
@@ -44,174 +45,59 @@ public static class Exporter
         return rtb;
     }
 
-    public static unsafe byte[] EncodeBuffer(byte[] raw, int w, int h, int stride, string ext, int quality)
+    // Fast path: when there are zero annotations, crop straight from Shot's shared section into VirtualAlloc RawBuf (no 16-33MB RenderTargetBitmap!)
+    private static unsafe RawBuf ExtractRaw(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, out int w, out int h, out int stride)
     {
-        ext = ext.ToLowerInvariant();
-        int q = Math.Clamp(quality, 1, 100);
-        int rawBytes = h * stride;
+        rc = rc.Clamp(shot.W, shot.H);
+        w = Math.Max(1, rc.W);
+        h = Math.Max(1, rc.H);
+        stride = w * 4;
+        var raw = RawBuf.Rent(h * stride);
 
-        switch (ext)
+        if (items.Count == 0 && shot.PixelPtr != null)
         {
-            case ".webp":
-            {
-                var settings = new MagickReadSettings
-                {
-                    Width = (uint) w,
-                    Height = (uint) h,
-                    Format = MagickFormat.Bgra
-                };
-                using var img = new MagickImage(raw.AsSpan(0, rawBytes), settings);
-                img.Settings.SetDefine(MagickFormat.WebP, "thread-level", "1");
-                img.Settings.SetDefine(MagickFormat.WebP, "method", "2");
-                if (q >= 100)
-                {
-                    img.Quality = 100;
-                    img.Settings.SetDefine(MagickFormat.WebP, "lossless", "true");
-                }
-                else
-                {
-                    img.Quality = (uint) q;
-                    img.Settings.SetDefine(MagickFormat.WebP, "lossless", "false");
-                }
-                return img.ToByteArray(MagickFormat.WebP);
-            }
-
-            case ".avif":
-            {
-                var settings = new MagickReadSettings
-                {
-                    Width = (uint) w,
-                    Height = (uint) h,
-                    Format = MagickFormat.Bgra
-                };
-                using var img = new MagickImage(raw.AsSpan(0, rawBytes), settings);
-                // ImageMagick's AVIF coder lives in coders/heic.c so options MUST use "heic:*" prefix, not "avif:*"
-                img.Settings.SetDefine("heic:speed", "8");
-                if (q >= 100)
-                {
-                    img.Quality = 100;
-                    img.Settings.SetDefine("heic:chroma", "444");
-                    img.Settings.SetDefine("heic:lossless", "true");
-                }
-                else
-                {
-                    img.Quality = (uint) q;
-                    if (q >= 90)
-                        img.Settings.SetDefine("heic:chroma", "444");
-                }
-                return img.ToByteArray(MagickFormat.Avif);
-            }
-
-            case ".bmp":
-                return EncodeBmp24(raw, w, h, stride);
-
-            case ".jpg":
-            case ".jpeg":
-                fixed (byte* pRaw = raw)
-                {
-                    var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, (IntPtr) pRaw, rawBytes, stride);
-                    using var ms = new MemoryStream();
-                    var enc = new JpegBitmapEncoder { QualityLevel = q };
-                    enc.Frames.Add(BitmapFrame.Create(bmp));
-                    enc.Save(ms);
-                    return ms.ToArray();
-                }
-
-            default:
-                fixed (byte* pRaw = raw)
-                {
-                    var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, (IntPtr) pRaw, rawBytes, stride);
-                    using var ms = new MemoryStream();
-                    var enc = new PngBitmapEncoder();
-                    enc.Frames.Add(BitmapFrame.Create(bmp));
-                    enc.Save(ms);
-                    return ms.ToArray();
-                }
-        }
-    }
-
-    private static unsafe byte[] EncodeBmp24(byte[] raw, int w, int h, int srcStride)
-    {
-        int dstRow = (w * 3 + 3) & ~3;
-        int imgSz = dstRow * h;
-        const int fileHdr = 14;
-        int infoHdr = sizeof(Win32.BITMAPINFOHEADER);
-        byte[] dst = new byte[fileHdr + infoHdr + imgSz];
-
-        fixed (byte* pDst = dst)
-        fixed (byte* pSrc = raw)
-        {
-            pDst[0] = (byte) 'B';
-            pDst[1] = (byte) 'M';
-            *(int*) (pDst + 2) = dst.Length;
-            *(int*) (pDst + 10) = fileHdr + infoHdr;
-
-            *(Win32.BITMAPINFOHEADER*) (pDst + fileHdr) = new Win32.BITMAPINFOHEADER
-            {
-                biSize = (uint) infoHdr,
-                biWidth = w,
-                biHeight = h,
-                biPlanes = 1,
-                biBitCount = 24,
-                biSizeImage = (uint) imgSz
-            };
-
-            byte* pixDst = pDst + fileHdr + infoHdr;
+            byte* srcBase = shot.PixelPtr;
+            int srcStride = shot.PixelStride;
+            byte* dstBase = raw.Ptr;
             for (int y = 0; y < h; y++)
             {
-                byte* s = pSrc + (long) (h - 1 - y) * srcStride;
-                byte* d = pixDst + (long) y * dstRow;
-                for (int x = 0; x < w; x++)
-                {
-                    d[0] = s[0];
-                    d[1] = s[1];
-                    d[2] = s[2];
-                    s += 4;
-                    d += 3;
-                }
+                byte* s = srcBase + (long) (rc.Y + y) * srcStride + (rc.X << 2);
+                byte* d = dstBase + (long) y * stride;
+                Buffer.MemoryCopy(s, d, stride, stride);
             }
+            return raw;
         }
-        return dst;
+
+        var rtb = RenderFinal(shot, rc, items);
+        rtb.CopyPixels(Int32Rect.Empty, raw.Handle, raw.Length, stride);
+        return raw;
     }
+
+    public static unsafe byte[] EncodeBuffer(byte* raw, int w, int h, int stride, string ext, int quality)
+        => Codec.Encode(raw, w, h, stride, ext, quality);
 
     public static void CopyCapture(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items)
     {
-        var rtb = RenderFinal(shot, rc, items);
-        int w = rtb.PixelWidth, h = rtb.PixelHeight, stride = w * 4;
-        byte[] raw = ArrayPool<byte>.Shared.Rent(h * stride);
+        using var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
         IntPtr hDib = IntPtr.Zero, hPng = IntPtr.Zero;
         long seq = Interlocked.Increment(ref _latestClipSeq);
-        try
-        {
-            rtb.CopyPixels(raw, stride, 0);
-            byte[] png = EncodeBuffer(raw, w, h, stride, ".png", 100);
-            hDib = BuildDibGlobalMem(raw, w, h, stride);
-            hPng = BuildBlobGlobalMem(png);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(raw);
-        }
+
+        byte[] png = Codec.Encode(raw, w, h, stride, ".png", 100);
+        hDib = BuildDibGlobalMem(raw, w, h, stride);
+        hPng = BuildBlobGlobalMem(png);
         CommitClipboardHandles(seq, hDib, hPng);
+        App.TryInst?.NotifyActivity();
     }
 
     public static string QuickSave(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, Cfg cfg)
     {
-        var rtb = RenderFinal(shot, rc, items);
-        int w = rtb.PixelWidth, h = rtb.PixelHeight, stride = w * 4;
+        using var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
         string ext = cfg.DefaultExt;
         var meta = shot.BuildMeta(w, h, rc);
         var (dir, fullPath) = NameFmt.AllocateSavePath(cfg, ext, meta);
-        byte[] raw = ArrayPool<byte>.Shared.Rent(h * stride);
-        try
-        {
-            rtb.CopyPixels(raw, stride, 0);
-            return WriteEncodedBytes(EncodeBuffer(raw, w, h, stride, ext, cfg.ImgQuality), dir, fullPath);
-        }
-        finally
-        {
-            ArrayPool<byte>.Shared.Return(raw);
-        }
+        string saved = WriteEncodedBytes(Codec.Encode(raw, w, h, stride, ext, cfg.ImgQuality), dir, fullPath);
+        App.TryInst?.NotifyActivity();
+        return saved;
     }
 
     private static string WriteEncodedBytes(byte[] data, string dir, string fullPath)
@@ -240,28 +126,35 @@ public static class Exporter
         }
     }
 
+    private static bool NeedFullToastBmp(Cfg cfg, bool expectSavedFile, string ext)
+        => !expectSavedFile || (cfg.PreviewClickAction == 1 && ext is not (".png" or ".bmp"));
+
     public static async Task SaveAsOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, string path, Cfg cfg)
     {
         if (rc.Empty) return;
-        var rtb = RenderFinal(shot, rc, items);
 
-        Sfx.Play(cfg.SfxDone);
-        var toast = ShotToastWin.ShowToast(cfg.ShotAnim, rtb, shot, rc, "", expectSavedFile: true);
-
-        int w = rtb.PixelWidth, h = rtb.PixelHeight, stride = w * 4;
+        var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
         int quality = cfg.ImgQuality;
-        byte[] raw = ArrayPool<byte>.Shared.Rent(h * stride);
-        rtb.CopyPixels(raw, stride, 0);
-
         string ext = Path.GetExtension(path).ToLowerInvariant();
         if (string.IsNullOrEmpty(ext)) ext = cfg.DefaultExt;
+
+        Sfx.Play(cfg.SfxDone);
+        ToastItem? toast = null;
+        if (cfg.ShotAnim is 1 or 2)
+        {
+            var globalRc = new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H);
+            var meta = shot.BuildMeta(w, h, rc);
+            toast = ShotToastWin.ShowToastFromRaw(
+                cfg.ShotAnim, raw, w, h, stride, globalRc, "",
+                expectSavedFile: true, keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta);
+        }
 
         var saveTask = EnqueueTrackedJob(async () =>
         {
             await EncodeGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                byte[] encoded = EncodeBuffer(raw, w, h, stride, ext, quality);
+                byte[] encoded = Codec.Encode(raw, w, h, stride, ext, quality);
                 string? dir = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
                 File.WriteAllBytes(path, encoded);
@@ -274,7 +167,7 @@ public static class Exporter
             finally
             {
                 EncodeGate.Release();
-                ArrayPool<byte>.Shared.Return(raw);
+                raw.Dispose();
             }
         });
 
@@ -292,41 +185,39 @@ public static class Exporter
     {
         if (rc.Empty) return Task.CompletedTask;
 
-        var rtb = RenderFinal(shot, rc, items);
-        int w = rtb.PixelWidth, h = rtb.PixelHeight, stride = w * 4;
-        byte[] raw = ArrayPool<byte>.Shared.Rent(h * stride);
-        rtb.CopyPixels(raw, stride, 0);
-
+        var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
         var globalRc = new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H);
         var meta = shot.BuildMeta(w, h, rc);
-        return DispatchRawOutput(raw, w, h, stride, globalRc, rtb, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved);
+        return DispatchRawOutput(raw, w, h, stride, globalRc, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved);
     }
 
-    // Zero-RenderTargetBitmap fast lane for rapid PrtScn / Alt+PrtScn bursts (raw pixels already grabbed in ~4ms via GDI BitBlt)
     internal static Task DispatchFastGrabOutput(Shot.DirectGrab grab, Cfg cfg)
     {
         bool doCopy = cfg.AutoCopy || !cfg.AutoSave;
         bool doSave = cfg.AutoSave;
-        return DispatchRawOutput(grab.Raw, grab.W, grab.H, grab.Stride, grab.GlobalRc, grab.PreviewBmp, grab.Meta, cfg, doCopy, doSave, notifyClipWhenUnsaved: true);
+        return DispatchRawOutput(grab.Raw, grab.W, grab.H, grab.Stride, grab.GlobalRc, grab.Meta, cfg, doCopy, doSave, notifyClipWhenUnsaved: true);
     }
 
     private static Task DispatchRawOutput(
-        byte[] raw, int w, int h, int stride,
-        PxRect globalRc, BitmapSource? previewBmp, NameFmt.CaptureMeta meta,
+        RawBuf raw, int w, int h, int stride,
+        PxRect globalRc, NameFmt.CaptureMeta meta,
         Cfg cfg, bool doCopy, bool doSave, bool notifyClipWhenUnsaved)
     {
         string ext = cfg.DefaultExt;
         int quality = cfg.ImgQuality;
         bool notify = cfg.NotifyOnSave;
 
-        // Allocate sequential save path & monotonic clipboard sequence synchronously on keypress order!
         long clipSeq = doCopy ? Interlocked.Increment(ref _latestClipSeq) : 0;
         var (targetDir, targetPath) = doSave ? NameFmt.AllocateSavePath(cfg, ext, meta) : ("", "");
 
         Sfx.Play(cfg.SfxDone);
         ToastItem? toast = null;
-        if (previewBmp != null && cfg.ShotAnim is 1 or 2)
-            toast = ShotToastWin.ShowToastGlobal(cfg.ShotAnim, previewBmp, globalRc, "", expectSavedFile: doSave, meta: meta);
+        if (cfg.ShotAnim is 1 or 2)
+        {
+            toast = ShotToastWin.ShowToastFromRaw(
+                cfg.ShotAnim, raw, w, h, stride, globalRc, "",
+                expectSavedFile: doSave, keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta);
+        }
 
         var job = EnqueueTrackedJob(async () =>
         {
@@ -338,16 +229,15 @@ public static class Exporter
                 byte[]? diskBytes = null;
                 if (doSave)
                 {
-                    diskBytes = EncodeBuffer(raw, w, h, stride, ext, quality);
+                    diskBytes = Codec.Encode(raw, w, h, stride, ext, quality);
                     saved = WriteEncodedBytes(diskBytes, targetDir, targetPath);
                 }
 
-                // Only build 4K clipboard HGLOBALs if a newer rapid-fire PrtScn hasn't already superseded this frame!
                 if (doCopy && clipSeq >= Volatile.Read(ref _latestClipSeq))
                 {
                     byte[] pngBytes = (diskBytes != null && ext == ".png")
                         ? diskBytes
-                        : EncodeBuffer(raw, w, h, stride, ".png", 100);
+                        : Codec.Encode(raw, w, h, stride, ".png", 100);
 
                     if (clipSeq >= Volatile.Read(ref _latestClipSeq))
                     {
@@ -359,7 +249,7 @@ public static class Exporter
             finally
             {
                 EncodeGate.Release();
-                ArrayPool<byte>.Shared.Return(raw);
+                raw.Dispose();
             }
 
             if (doCopy && (hDib != IntPtr.Zero || hPng != IntPtr.Zero))
@@ -387,7 +277,11 @@ public static class Exporter
         long id = Interlocked.Increment(ref _jobId);
         var task = Task.Run(body);
         InFlight[id] = task;
-        task.ContinueWith(_ => InFlight.TryRemove(id, out Task? _), TaskScheduler.Default);
+        task.ContinueWith(_ =>
+        {
+            InFlight.TryRemove(id, out Task? _);
+            App.TryInst?.NotifyActivity();
+        }, TaskScheduler.Default);
         return task;
     }
 
@@ -424,7 +318,10 @@ public static class Exporter
         }
     }
 
-    private static unsafe IntPtr BuildDibGlobalMem(byte[] topDown, int w, int h, int stride)
+    private static unsafe IntPtr BuildDibGlobalMem(RawBuf raw, int w, int h, int stride)
+        => BuildDibGlobalMem(raw.Ptr, w, h, stride);
+
+    private static unsafe IntPtr BuildDibGlobalMem(byte* topDown, int w, int h, int stride)
     {
         int hdrSz = sizeof(Win32.BITMAPINFOHEADER);
         long imgSz = (long) h * stride;
@@ -453,14 +350,11 @@ public static class Exporter
             };
 
             byte* dstBase = (byte*) p + hdrSz;
-            fixed (byte* pSrc = topDown)
+            for (int y = 0; y < h; y++)
             {
-                for (int y = 0; y < h; y++)
-                {
-                    byte* sRow = pSrc + (long) (h - 1 - y) * stride;
-                    byte* dRow = dstBase + (long) y * stride;
-                    Buffer.MemoryCopy(sRow, dRow, stride, stride);
-                }
+                byte* sRow = topDown + (long) (h - 1 - y) * stride;
+                byte* dRow = dstBase + (long) y * stride;
+                Buffer.MemoryCopy(sRow, dRow, stride, stride);
             }
         }
         finally
@@ -492,7 +386,6 @@ public static class Exporter
         {
             if (clipSeq < _committedClipSeq)
             {
-                // Older slow-encoding frame finished after a newer frame; nuke stale handles so we never clobber latest shot
                 if (hDib != IntPtr.Zero) Win32.GlobalFree(hDib);
                 if (hPng != IntPtr.Zero) Win32.GlobalFree(hPng);
                 return;
@@ -541,7 +434,7 @@ public static class Exporter
         var effMeta = meta is { } m ? m with { Width = w, Height = h } : new NameFmt.CaptureMeta(w, h, "", "");
         var (dir, fullPath) = NameFmt.AllocateSavePath(cfg, ext, effMeta);
 
-        byte[] raw = ArrayPool<byte>.Shared.Rent(h * stride);
+        var raw = RawBuf.Rent(h * stride);
         CopyBgraPixels(bmp, raw, stride);
 
         return EnqueueTrackedJob(async () =>
@@ -549,7 +442,7 @@ public static class Exporter
             await EncodeGate.WaitAsync().ConfigureAwait(false);
             try
             {
-                byte[] data = EncodeBuffer(raw, w, h, stride, ext, quality);
+                byte[] data = Codec.Encode(raw, w, h, stride, ext, quality);
                 return WriteEncodedBytes(data, dir, fullPath);
             }
             catch
@@ -559,7 +452,7 @@ public static class Exporter
             finally
             {
                 EncodeGate.Release();
-                ArrayPool<byte>.Shared.Return(raw);
+                raw.Dispose();
             }
         });
     }
@@ -572,7 +465,7 @@ public static class Exporter
         string ext = cfg.DefaultExt;
         int quality = cfg.ImgQuality;
 
-        byte[] raw = ArrayPool<byte>.Shared.Rent(h * stride);
+        var raw = RawBuf.Rent(h * stride);
         CopyBgraPixels(bmp, raw, stride);
 
         return EnqueueTrackedJob(async () =>
@@ -586,7 +479,7 @@ public static class Exporter
 
                 string fileName = $"ScreenSlop_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid().ToString("N")[..4]}{ext}";
                 string fullPath = Path.Combine(dir, fileName);
-                byte[] data = EncodeBuffer(raw, w, h, stride, ext, quality);
+                byte[] data = Codec.Encode(raw, w, h, stride, ext, quality);
                 File.WriteAllBytes(fullPath, data);
                 return fullPath;
             }
@@ -597,17 +490,17 @@ public static class Exporter
             finally
             {
                 EncodeGate.Release();
-                ArrayPool<byte>.Shared.Return(raw);
+                raw.Dispose();
             }
         });
     }
 
-    private static void CopyBgraPixels(BitmapSource bmp, byte[] dst, int stride)
+    private static void CopyBgraPixels(BitmapSource bmp, RawBuf dst, int stride)
     {
         BitmapSource src = bmp.Format == PixelFormats.Bgra32 || bmp.Format == PixelFormats.Pbgra32
             ? bmp
             : new FormatConvertedBitmap(bmp, PixelFormats.Bgra32, null, 0);
-        src.CopyPixels(dst, stride, 0);
+        src.CopyPixels(Int32Rect.Empty, dst.Handle, dst.Length, stride);
     }
 
     private static void PruneOldTempPreviews(string dir)

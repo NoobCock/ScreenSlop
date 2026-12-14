@@ -1,10 +1,10 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 
@@ -12,25 +12,32 @@ namespace ScreenSlop;
 
 public readonly record struct SnapWin(IntPtr Hwnd, PxRect Bounds);
 
-public sealed class Shot
+public sealed unsafe class Shot
 {
+    // Single shared FileMapping backing BOTH GDI CreateDIBSection and WPF InteropBitmap:
+    // 1 physical copy (15.6MB @ 2560x1600) instead of 3 separate copies (DIB + byte[] + WriteableBitmap = 47MB)!
     private sealed class FrameBuf : IDisposable
     {
         public readonly int W;
         public readonly int H;
-        public readonly byte[] Bgra;
-        public readonly WriteableBitmap Bmp;
+        public readonly int Stride;
+        public IntPtr Section;
         public IntPtr Mdc;
         public IntPtr Dib;
         public IntPtr OldObj;
         public IntPtr Bits;
+        public InteropBitmap? Bmp;
 
-        public unsafe FrameBuf(int w, int h)
+        public FrameBuf(int w, int h)
         {
             W = w;
             H = h;
-            Bgra = new byte[w * h * 4];
-            Bmp = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
+            Stride = w * 4;
+            uint byteLen = (uint) ((long) h * Stride);
+
+            Section = Win32.CreateFileMapping(new IntPtr(-1), IntPtr.Zero, Win32.PAGE_READWRITE, 0, byteLen, null);
+            if (Section == IntPtr.Zero)
+                throw new OutOfMemoryException($"CreateFileMapping({byteLen}) failed");
 
             IntPtr sdc = Win32.GetDC(IntPtr.Zero);
             Mdc = Win32.CreateCompatibleDC(sdc);
@@ -45,13 +52,16 @@ public sealed class Shot
                     biBitCount = 32
                 }
             };
-            Dib = Win32.CreateDIBSection(sdc, ref bmi, 0, out Bits, IntPtr.Zero, 0);
+            Dib = Win32.CreateDIBSection(sdc, ref bmi, 0, out Bits, Section, 0);
             OldObj = Win32.SelectObject(Mdc, Dib);
             Win32.ReleaseDC(IntPtr.Zero, sdc);
+
+            Bmp = (InteropBitmap) Imaging.CreateBitmapSourceFromMemorySection(Section, w, h, PixelFormats.Bgra32, Stride, 0);
         }
 
         public void Dispose()
         {
+            Bmp = null;
             if (Mdc != IntPtr.Zero)
             {
                 if (OldObj != IntPtr.Zero) Win32.SelectObject(Mdc, OldObj);
@@ -59,14 +69,68 @@ public sealed class Shot
                 Win32.DeleteDC(Mdc);
                 Mdc = Dib = OldObj = Bits = IntPtr.Zero;
             }
+            if (Section != IntPtr.Zero)
+            {
+                Win32.CloseHandle(Section);
+                Section = IntPtr.Zero;
+            }
         }
     }
 
-    private const int MaxIdlePooled = 2;
+    // Single shared FileMapping for standalone shots (scroll capture / editor reopen): half the RAM of byte[] + WriteableBitmap
+    private sealed class StandaloneMem : IDisposable
+    {
+        public IntPtr Section;
+        public IntPtr View;
+        public InteropBitmap? Bmp;
+
+        public StandaloneMem(int w, int h, int stride)
+        {
+            uint byteLen = (uint) ((long) h * stride);
+            Section = Win32.CreateFileMapping(new IntPtr(-1), IntPtr.Zero, Win32.PAGE_READWRITE, 0, byteLen, null);
+            if (Section == IntPtr.Zero)
+                throw new OutOfMemoryException($"CreateFileMapping({byteLen}) failed");
+
+            View = Win32.MapViewOfFile(Section, Win32.FILE_MAP_ALL_ACCESS, 0, 0, (UIntPtr) byteLen);
+            if (View == IntPtr.Zero)
+            {
+                Win32.CloseHandle(Section);
+                Section = IntPtr.Zero;
+                throw new OutOfMemoryException($"MapViewOfFile({byteLen}) failed");
+            }
+
+            Bmp = (InteropBitmap) Imaging.CreateBitmapSourceFromMemorySection(Section, w, h, PixelFormats.Bgra32, stride, 0);
+        }
+
+        ~StandaloneMem() => DisposeCore();
+
+        public void Dispose()
+        {
+            DisposeCore();
+            GC.SuppressFinalize(this);
+        }
+
+        private void DisposeCore()
+        {
+            Bmp = null;
+            if (View != IntPtr.Zero)
+            {
+                Win32.UnmapViewOfFile(View);
+                View = IntPtr.Zero;
+            }
+            if (Section != IntPtr.Zero)
+            {
+                Win32.CloseHandle(Section);
+                Section = IntPtr.Zero;
+            }
+        }
+    }
+
+    private const int MaxIdlePooled = 1;
     private static readonly Stack<FrameBuf> FreeBufs = new();
     private static DirectDib? _fastDib;
 
-    internal readonly record struct DirectGrab(byte[] Raw, int W, int H, int Stride, PxRect GlobalRc, BitmapSource? PreviewBmp, NameFmt.CaptureMeta Meta);
+    internal readonly record struct DirectGrab(RawBuf Raw, int W, int H, int Stride, PxRect GlobalRc, NameFmt.CaptureMeta Meta);
 
     private sealed class DirectDib : IDisposable
     {
@@ -112,6 +176,8 @@ public sealed class Shot
     }
 
     private FrameBuf? _buf;
+    private StandaloneMem? _standalone;
+    private InteropBitmap? _interopBmp;
     private readonly Dictionary<int, WriteableBitmap> _mosCache = new();
     private readonly Dictionary<int, WriteableBitmap> _gaussCache = new();
 
@@ -120,8 +186,10 @@ public sealed class Shot
     internal void SetGlobalOrigin(int vx, int vy) { Vx = vx; Vy = vy; }
     public int W { get; private set; }
     public int H { get; private set; }
-    public byte[] Bgra { get; private set; } = Array.Empty<byte>();
-    public WriteableBitmap Bmp { get; private set; } = null!;
+    public int PixelStride { get; private set; }
+    public IntPtr PixelData { get; private set; }
+    public byte* PixelPtr => (byte*) PixelData;
+    public BitmapSource Bmp { get; private set; } = null!;
     public IntPtr MemDc => _buf?.Mdc ?? IntPtr.Zero;
     public List<MonInfo> Mons { get; private set; } = new();
     public List<SnapWin> SnapWins { get; private set; } = new();
@@ -147,10 +215,11 @@ public sealed class Shot
 
     public Color PixelAt(int x, int y)
     {
+        if (PixelData == IntPtr.Zero) return Colors.Black;
         x = Math.Clamp(x, 0, W - 1);
         y = Math.Clamp(y, 0, H - 1);
-        int i = (y * W + x) << 2;
-        return Color.FromArgb(255, Bgra[i + 2], Bgra[i + 1], Bgra[i]);
+        byte* p = PixelPtr + (long) y * PixelStride + (x << 2);
+        return Color.FromArgb(255, p[2], p[1], p[0]);
     }
 
     public MonInfo MonAt(int x, int y)
@@ -235,7 +304,7 @@ public sealed class Shot
         return (Math.Clamp(p.X - Vx, 0, W - 1), Math.Clamp(p.Y - Vy, 0, H - 1));
     }
 
-    public unsafe WriteableBitmap GetMosaicBmp(int blk)
+    public WriteableBitmap GetMosaicBmp(int blk)
     {
         blk = Math.Clamp(blk, 4, 64);
         if (_mosCache.TryGetValue(blk, out var hit)) return hit;
@@ -246,8 +315,10 @@ public sealed class Shot
         {
             byte* dstBase = (byte*) wb.BackBuffer;
             int stride = wb.BackBufferStride;
+            byte* src = PixelPtr;
+            int srcStride = PixelStride;
 
-            fixed (byte* src = Bgra)
+            if (src != null)
             {
                 for (int by = 0; by < H; by += blk)
                 {
@@ -259,7 +330,7 @@ public sealed class Shot
                         int cnt = (ew - bx) * (eh - by);
                         for (int y = by; y < eh; y++)
                         {
-                            byte* row = src + ((long) y * W + bx) * 4;
+                            byte* row = src + (long) y * srcStride + (bx << 2);
                             for (int x = bx; x < ew; x++)
                             {
                                 sb += row[0]; sg += row[1]; sr += row[2];
@@ -287,146 +358,135 @@ public sealed class Shot
         return wb;
     }
 
-    public unsafe WriteableBitmap GetGaussianBmp(int strength)
+    public WriteableBitmap GetGaussianBmp(int strength)
     {
         strength = Math.Clamp(strength, 2, 128);
         if (_gaussCache.TryGetValue(strength, out var hit)) return hit;
 
         // 2x anti-aliased downsample + 3-pass O(1) sliding-window separable Gaussian + parallel bilinear reconstruct
-        // Runs in ~3ms on 3840x2160 4K while producing full-res smooth pixels immune to NearestNeighbor parent visuals
         int radFull = Math.Max(2, (int) Math.Round(strength * 1.25));
         bool halfRes = radFull >= 6 && W >= 64 && H >= 64;
         int gw = halfRes ? (W + 1) >> 1 : W;
         int gh = halfRes ? (H + 1) >> 1 : H;
         int rad = halfRes ? Math.Max(2, (radFull + 1) >> 1) : radFull;
 
-        uint[] bufA = ArrayPool<uint>.Shared.Rent(gw * gh);
-        uint[] bufB = ArrayPool<uint>.Shared.Rent(gw * gh);
+        using var bufA = RawBuf.Rent(gw * gh * 4);
+        using var bufB = RawBuf.Rent(gw * gh * 4);
+
+        byte* srcPtr = PixelPtr;
+        int srcStride = PixelStride;
+        uint* aPtr = (uint*) bufA.Ptr;
+        uint* bPtr = (uint*) bufB.Ptr;
+        int fullW = W, fullH = H;
+
+        if (srcPtr != null)
+        {
+            if (halfRes)
+            {
+                Parallel.For(0, gh, y =>
+                {
+                    int sy0 = y << 1;
+                    int sy1 = Math.Min(fullH - 1, sy0 + 1);
+                    byte* r0 = srcPtr + (long) sy0 * srcStride;
+                    byte* r1 = srcPtr + (long) sy1 * srcStride;
+                    uint* dst = aPtr + (long) y * gw;
+                    for (int x = 0; x < gw; x++)
+                    {
+                        int sx0 = x << 1;
+                        int sx1 = Math.Min(fullW - 1, sx0 + 1);
+                        int o0 = sx0 << 2, o1 = sx1 << 2;
+                        uint b = (uint) (r0[o0] + r0[o1] + r1[o0] + r1[o1] + 2) >> 2;
+                        uint g = (uint) (r0[o0 + 1] + r0[o1 + 1] + r1[o0 + 1] + r1[o1 + 1] + 2) >> 2;
+                        uint r = (uint) (r0[o0 + 2] + r0[o1 + 2] + r1[o0 + 2] + r1[o1 + 2] + 2) >> 2;
+                        dst[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                    }
+                });
+            }
+            else
+            {
+                Parallel.For(0, gh, y =>
+                {
+                    uint* sr = (uint*) (srcPtr + (long) y * srcStride);
+                    uint* dr = aPtr + (long) y * gw;
+                    for (int x = 0; x < gw; x++)
+                        dr[x] = sr[x] | 0xFF000000u;
+                });
+            }
+
+            for (int pass = 0; pass < 3; pass++)
+            {
+                BoxBlurH(aPtr, bPtr, gw, gh, rad);
+                BoxBlurV(bPtr, aPtr, gw, gh, rad);
+            }
+        }
+
+        var wb = new WriteableBitmap(fullW, fullH, 96, 96, PixelFormats.Bgra32, null);
+        wb.Lock();
         try
         {
-            fixed (byte* pSrc = Bgra)
-            fixed (uint* pA = bufA)
-            fixed (uint* pB = bufB)
+            byte* wbBase = (byte*) wb.BackBuffer;
+            int wbStride = wb.BackBufferStride;
+
+            if (!halfRes)
             {
-                byte* srcPtr = pSrc;
-                uint* aPtr = pA;
-                uint* bPtr = pB;
-                int fullW = W, fullH = H;
-
-                if (halfRes)
+                Parallel.For(0, fullH, y =>
                 {
-                    Parallel.For(0, gh, y =>
-                    {
-                        int sy0 = y << 1;
-                        int sy1 = Math.Min(fullH - 1, sy0 + 1);
-                        byte* r0 = srcPtr + (long) sy0 * fullW * 4;
-                        byte* r1 = srcPtr + (long) sy1 * fullW * 4;
-                        uint* dst = aPtr + (long) y * gw;
-                        for (int x = 0; x < gw; x++)
-                        {
-                            int sx0 = x << 1;
-                            int sx1 = Math.Min(fullW - 1, sx0 + 1);
-                            int o0 = sx0 << 2, o1 = sx1 << 2;
-                            uint b = (uint) (r0[o0] + r0[o1] + r1[o0] + r1[o1] + 2) >> 2;
-                            uint g = (uint) (r0[o0 + 1] + r0[o1 + 1] + r1[o0 + 1] + r1[o1 + 1] + 2) >> 2;
-                            uint r = (uint) (r0[o0 + 2] + r0[o1 + 2] + r1[o0 + 2] + r1[o1 + 2] + 2) >> 2;
-                            dst[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
-                        }
-                    });
-                }
-                else
-                {
-                    Parallel.For(0, gh, y =>
-                    {
-                        uint* sr = (uint*) (srcPtr + (long) y * fullW * 4);
-                        uint* dr = aPtr + (long) y * gw;
-                        for (int x = 0; x < gw; x++)
-                            dr[x] = sr[x] | 0xFF000000u;
-                    });
-                }
-
-                // 3-pass Central Limit Theorem box convolution -> true isotropic Gaussian within <1% L2 error
-                for (int pass = 0; pass < 3; pass++)
-                {
-                    BoxBlurH(aPtr, bPtr, gw, gh, rad);
-                    BoxBlurV(bPtr, aPtr, gw, gh, rad);
-                }
-
-                var wb = new WriteableBitmap(fullW, fullH, 96, 96, PixelFormats.Bgra32, null);
-                wb.Lock();
-                try
-                {
-                    byte* wbBase = (byte*) wb.BackBuffer;
-                    int wbStride = wb.BackBufferStride;
-
-                    if (!halfRes)
-                    {
-                        Parallel.For(0, fullH, y =>
-                        {
-                            uint* sr = aPtr + (long) y * gw;
-                            uint* dr = (uint*) (wbBase + (long) y * wbStride);
-                            for (int x = 0; x < fullW; x++)
-                                dr[x] = sr[x];
-                        });
-                    }
-                    else
-                    {
-                        Parallel.For(0, fullH, y =>
-                        {
-                            // Map full-res pixel center (y + 0.5)*0.5 - 0.5 into half-res grid in 8-bit fixed point
-                            int fy256 = (y << 7) - 64;
-                            int y0 = fy256 >> 8;
-                            int wy = fy256 & 0xFF;
-                            if (fy256 < 0) { y0 = 0; wy = 0; }
-                            int y1 = Math.Min(gh - 1, y0 + 1);
-                            y0 = Math.Clamp(y0, 0, gh - 1);
-                            int iwy = 256 - wy;
-
-                            uint* r0 = aPtr + (long) y0 * gw;
-                            uint* r1 = aPtr + (long) y1 * gw;
-                            uint* dst = (uint*) (wbBase + (long) y * wbStride);
-
-                            for (int x = 0; x < fullW; x++)
-                            {
-                                int fx256 = (x << 7) - 64;
-                                int x0 = fx256 >> 8;
-                                int wx = fx256 & 0xFF;
-                                if (fx256 < 0) { x0 = 0; wx = 0; }
-                                int x1 = Math.Min(gw - 1, x0 + 1);
-                                x0 = Math.Clamp(x0, 0, gw - 1);
-                                int iwx = 256 - wx;
-
-                                uint c00 = r0[x0], c10 = r0[x1], c01 = r1[x0], c11 = r1[x1];
-                                int w00 = iwx * iwy, w10 = wx * iwy, w01 = iwx * wy, w11 = wx * wy;
-
-                                uint b = (uint) (((c00 & 0xFF) * w00 + (c10 & 0xFF) * w10 + (c01 & 0xFF) * w01 + (c11 & 0xFF) * w11 + 32768) >> 16);
-                                uint g = (uint) (((c00 >> 8 & 0xFF) * w00 + (c10 >> 8 & 0xFF) * w10 + (c01 >> 8 & 0xFF) * w01 + (c11 >> 8 & 0xFF) * w11 + 32768) >> 16);
-                                uint r = (uint) (((c00 >> 16 & 0xFF) * w00 + (c10 >> 16 & 0xFF) * w10 + (c01 >> 16 & 0xFF) * w01 + (c11 >> 16 & 0xFF) * w11 + 32768) >> 16);
-                                dst[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
-                            }
-                        });
-                    }
-
-                    wb.AddDirtyRect(new Int32Rect(0, 0, fullW, fullH));
-                }
-                finally
-                {
-                    wb.Unlock();
-                }
-
-                wb.Freeze();
-                _gaussCache[strength] = wb;
-                return wb;
+                    uint* sr = aPtr + (long) y * gw;
+                    uint* dr = (uint*) (wbBase + (long) y * wbStride);
+                    for (int x = 0; x < fullW; x++)
+                        dr[x] = sr[x];
+                });
             }
+            else
+            {
+                Parallel.For(0, fullH, y =>
+                {
+                    int fy256 = (y << 7) - 64;
+                    int y0 = fy256 >> 8;
+                    int wy = fy256 & 0xFF;
+                    if (fy256 < 0) { y0 = 0; wy = 0; }
+                    int y1 = Math.Min(gh - 1, y0 + 1);
+                    y0 = Math.Clamp(y0, 0, gh - 1);
+                    int iwy = 256 - wy;
+
+                    uint* r0 = aPtr + (long) y0 * gw;
+                    uint* r1 = aPtr + (long) y1 * gw;
+                    uint* dst = (uint*) (wbBase + (long) y * wbStride);
+
+                    for (int x = 0; x < fullW; x++)
+                    {
+                        int fx256 = (x << 7) - 64;
+                        int x0 = fx256 >> 8;
+                        int wx = fx256 & 0xFF;
+                        if (fx256 < 0) { x0 = 0; wx = 0; }
+                        int x1 = Math.Min(gw - 1, x0 + 1);
+                        x0 = Math.Clamp(x0, 0, gw - 1);
+                        int iwx = 256 - wx;
+
+                        uint c00 = r0[x0], c10 = r0[x1], c01 = r1[x0], c11 = r1[x1];
+                        int w00 = iwx * iwy, w10 = wx * iwy, w01 = iwx * wy, w11 = wx * wy;
+
+                        uint b = (uint) (((c00 & 0xFF) * w00 + (c10 & 0xFF) * w10 + (c01 & 0xFF) * w01 + (c11 & 0xFF) * w11 + 32768) >> 16);
+                        uint g = (uint) (((c00 >> 8 & 0xFF) * w00 + (c10 >> 8 & 0xFF) * w10 + (c01 >> 8 & 0xFF) * w01 + (c11 >> 8 & 0xFF) * w11 + 32768) >> 16);
+                        uint r = (uint) (((c00 >> 16 & 0xFF) * w00 + (c10 >> 16 & 0xFF) * w10 + (c01 >> 16 & 0xFF) * w01 + (c11 >> 16 & 0xFF) * w11 + 32768) >> 16);
+                        dst[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+                    }
+                });
+            }
+
+            wb.AddDirtyRect(new Int32Rect(0, 0, fullW, fullH));
         }
         finally
         {
-            ArrayPool<uint>.Shared.Return(bufA);
-            ArrayPool<uint>.Shared.Return(bufB);
+            wb.Unlock();
         }
+
+        wb.Freeze();
+        _gaussCache[strength] = wb;
+        return wb;
     }
 
-    private static unsafe void BoxBlurH(uint* src, uint* dst, int w, int h, int r)
+    private static void BoxBlurH(uint* src, uint* dst, int w, int h, int r)
     {
         int diam = r * 2 + 1;
         Parallel.For(0, h, y =>
@@ -459,7 +519,7 @@ public sealed class Shot
         });
     }
 
-    private static unsafe void BoxBlurV(uint* src, uint* dst, int w, int h, int r)
+    private static void BoxBlurV(uint* src, uint* dst, int w, int h, int r)
     {
         int diam = r * 2 + 1;
         Parallel.For(0, w, x =>
@@ -493,6 +553,14 @@ public sealed class Shot
     {
         _mosCache.Clear();
         _gaussCache.Clear();
+        PixelData = IntPtr.Zero;
+        _interopBmp = null;
+        Bmp = null!;
+
+        var st = _standalone;
+        _standalone = null;
+        st?.Dispose();
+
         var b = _buf;
         _buf = null;
         if (b == null) return;
@@ -503,8 +571,9 @@ public sealed class Shot
             b.Dispose();
     }
 
-    public unsafe void BlitCropped(BitmapSource cropped, PxRect dstLocal)
+    public void BlitCropped(BitmapSource cropped, PxRect dstLocal)
     {
+        if (PixelData == IntPtr.Zero) return;
         _mosCache.Clear();
         _gaussCache.Clear();
         dstLocal = dstLocal.Clamp(W, H);
@@ -512,47 +581,28 @@ public sealed class Shot
         int ch = Math.Min(dstLocal.H, cropped.PixelHeight);
         if (cw <= 0 || ch <= 0) return;
 
-        FormatConvertedBitmap src = cropped.Format == PixelFormats.Bgra32 || cropped.Format == PixelFormats.Pbgra32
-            ? null!
+        BitmapSource bsrc = cropped.Format == PixelFormats.Bgra32 || cropped.Format == PixelFormats.Pbgra32
+            ? cropped
             : new FormatConvertedBitmap(cropped, PixelFormats.Bgra32, null, 0);
-        BitmapSource bsrc = (BitmapSource?) src ?? cropped;
 
         int srcStride = cw * 4;
-        byte[] patch = new byte[ch * srcStride];
-        bsrc.CopyPixels(new Int32Rect(0, 0, cw, ch), patch, srcStride, 0);
+        using var patch = RawBuf.Rent(ch * srcStride);
+        bsrc.CopyPixels(new Int32Rect(0, 0, cw, ch), patch.Handle, patch.Length, srcStride);
 
-        Bmp.Lock();
-        try
+        byte* pDstBase = PixelPtr;
+        for (int y = 0; y < ch; y++)
         {
-            byte* wbBase = (byte*) Bmp.BackBuffer;
-            int wbStride = Bmp.BackBufferStride;
-            fixed (byte* pPatch = patch)
-            fixed (byte* pBgra = Bgra)
-            {
-                for (int y = 0; y < ch; y++)
-                {
-                    byte* sRow = pPatch + (long) y * srcStride;
-                    uint* wRow = (uint*) (wbBase + (long) (dstLocal.Y + y) * wbStride) + dstLocal.X;
-                    uint* bRow = (uint*) (pBgra + ((long) (dstLocal.Y + y) * W + dstLocal.X) * 4);
-                    uint* sp = (uint*) sRow;
-                    for (int x = 0; x < cw; x++)
-                    {
-                        uint px = sp[x] | 0xFF000000u;
-                        wRow[x] = px;
-                        bRow[x] = px;
-                    }
-                }
-            }
-            Bmp.AddDirtyRect(new Int32Rect(dstLocal.X, dstLocal.Y, cw, ch));
+            uint* sp = (uint*) (patch.Ptr + (long) y * srcStride);
+            uint* dp = (uint*) (pDstBase + (long) (dstLocal.Y + y) * PixelStride) + dstLocal.X;
+            for (int x = 0; x < cw; x++)
+                dp[x] = sp[x] | 0xFF000000u;
         }
-        finally
-        {
-            Bmp.Unlock();
-        }
+        _interopBmp?.Invalidate(new Int32Rect(dstLocal.X, dstLocal.Y, cw, ch));
     }
 
-    public unsafe void BlitRaw(byte[] srcBgra, int srcW, int srcH, PxRect dstLocal)
+    public void BlitRaw(byte[] srcBgra, int srcW, int srcH, PxRect dstLocal)
     {
+        if (PixelData == IntPtr.Zero) return;
         _mosCache.Clear();
         _gaussCache.Clear();
         dstLocal = dstLocal.Clamp(W, H);
@@ -561,62 +611,42 @@ public sealed class Shot
         if (cw <= 0 || ch <= 0) return;
 
         int srcStride = srcW * 4;
-        Bmp.Lock();
-        try
+        byte* pDstBase = PixelPtr;
+        fixed (byte* pPatch = srcBgra)
         {
-            byte* wbBase = (byte*) Bmp.BackBuffer;
-            int wbStride = Bmp.BackBufferStride;
-            fixed (byte* pPatch = srcBgra)
-            fixed (byte* pBgra = Bgra)
+            for (int y = 0; y < ch; y++)
             {
-                for (int y = 0; y < ch; y++)
-                {
-                    uint* sp = (uint*) (pPatch + (long) y * srcStride);
-                    uint* wRow = (uint*) (wbBase + (long) (dstLocal.Y + y) * wbStride) + dstLocal.X;
-                    uint* bRow = (uint*) (pBgra + ((long) (dstLocal.Y + y) * W + dstLocal.X) * 4);
-                    for (int x = 0; x < cw; x++)
-                    {
-                        uint px = sp[x] | 0xFF000000u;
-                        wRow[x] = px;
-                        bRow[x] = px;
-                    }
-                }
+                uint* sp = (uint*) (pPatch + (long) y * srcStride);
+                uint* dp = (uint*) (pDstBase + (long) (dstLocal.Y + y) * PixelStride) + dstLocal.X;
+                for (int x = 0; x < cw; x++)
+                    dp[x] = sp[x] | 0xFF000000u;
             }
-            Bmp.AddDirtyRect(new Int32Rect(dstLocal.X, dstLocal.Y, cw, ch));
         }
-        finally
-        {
-            Bmp.Unlock();
-        }
+        _interopBmp?.Invalidate(new Int32Rect(dstLocal.X, dstLocal.Y, cw, ch));
     }
 
-    public static unsafe Shot FromStandaloneBgra(byte[] bgra, int w, int h, int globalX, int globalY, double monScale, IntPtr hMon, string activeTitle = "", string activeProcess = "")
+    public static Shot FromStandaloneBgra(byte[] bgra, int w, int h, int globalX, int globalY, double monScale, IntPtr hMon, string activeTitle = "", string activeProcess = "")
+    {
+        fixed (byte* pSrc = bgra)
+            return FromStandalonePtr(pSrc, w, h, w * 4, globalX, globalY, monScale, hMon, activeTitle, activeProcess);
+    }
+
+    internal static Shot FromStandalonePtr(byte* srcPtr, int w, int h, int srcStride, int globalX, int globalY, double monScale, IntPtr hMon, string activeTitle = "", string activeProcess = "")
     {
         w = Math.Max(1, w);
         h = Math.Max(1, h);
-        var wb = new WriteableBitmap(w, h, 96, 96, PixelFormats.Bgra32, null);
-        wb.Lock();
-        try
+        int dstStride = w * 4;
+
+        var mem = new StandaloneMem(w, h, dstStride);
+        byte* dstBase = (byte*) mem.View;
+        for (int y = 0; y < h; y++)
         {
-            byte* wbBase = (byte*) wb.BackBuffer;
-            int wbStride = wb.BackBufferStride;
-            int srcStride = w * 4;
-            fixed (byte* pSrc = bgra)
-            {
-                for (int y = 0; y < h; y++)
-                {
-                    uint* sp = (uint*) (pSrc + (long) y * srcStride);
-                    uint* dp = (uint*) (wbBase + (long) y * wbStride);
-                    for (int x = 0; x < w; x++)
-                        dp[x] = sp[x] | 0xFF000000u;
-                }
-            }
-            wb.AddDirtyRect(new Int32Rect(0, 0, w, h));
+            uint* sp = (uint*) (srcPtr + (long) y * srcStride);
+            uint* dp = (uint*) (dstBase + (long) y * dstStride);
+            for (int x = 0; x < w; x++)
+                dp[x] = sp[x] | 0xFF000000u;
         }
-        finally
-        {
-            wb.Unlock();
-        }
+        mem.Bmp!.Invalidate();
 
         if (string.IsNullOrEmpty(activeTitle) && string.IsNullOrEmpty(activeProcess))
             (activeTitle, activeProcess) = Win32.ReadWindowMeta(Win32.GetForegroundWindow());
@@ -624,12 +654,15 @@ public sealed class Shot
         return new Shot
         {
             _buf = null,
+            _standalone = mem,
+            _interopBmp = mem.Bmp,
             Vx = globalX,
             Vy = globalY,
             W = w,
             H = h,
-            Bgra = bgra,
-            Bmp = wb,
+            PixelStride = dstStride,
+            PixelData = mem.View,
+            Bmp = mem.Bmp,
             Mons = [new MonInfo(hMon, new PxRect(0, 0, w, h), monScale > 0 ? monScale : 1.0)],
             SnapWins = [],
             ActiveTitle = activeTitle,
@@ -638,7 +671,7 @@ public sealed class Shot
     }
 
     // DWM offscreen redirect grab via PrintWindow(PW_RENDERFULLCONTENT): rips clean pixels from occluded background HWNDs without activating them
-    public static unsafe bool TryGrabWindowUnoccluded(IntPtr hwnd, Shot? bgShot, out byte[] bgra, out int outW, out int outH, out PxRect globalExtRc)
+    public static bool TryGrabWindowUnoccluded(IntPtr hwnd, Shot? bgShot, out byte[] bgra, out int outW, out int outH, out PxRect globalExtRc)
     {
         bgra = Array.Empty<byte>();
         outW = outH = 0;
@@ -721,7 +754,6 @@ public sealed class Shot
                     for (int x = 0; x < cw; x++)
                     {
                         uint rawPx = sRow[x];
-                        // Win11 8px rounded corners leave untouched 0x00000000 outside the bezel; blend desktop bg there instead of jagged black triangles
                         if (rawPx == 0 && nearVertCorner && (x < cornerPad || x >= cw - cornerPad) && bgShot != null)
                         {
                             int bx = globalExtRc.X + x - bgShot.Vx;
@@ -752,7 +784,7 @@ public sealed class Shot
         }
     }
 
-    private static unsafe bool HasNonBlackPixels(uint* bits, int stridePx, int cx, int cy, int cw, int ch)
+    private static bool HasNonBlackPixels(uint* bits, int stridePx, int cx, int cy, int cw, int ch)
     {
         int stepY = Math.Max(1, ch / 32);
         int stepX = Math.Max(1, cw / 32);
@@ -773,31 +805,26 @@ public sealed class Shot
         while (FreeBufs.Count > 0)
         {
             var top = FreeBufs.Pop();
-            if (top.W == vw && top.H == vh && top.Mdc != IntPtr.Zero)
+            if (top.W == vw && top.H == vh && top.Mdc != IntPtr.Zero && top.Bmp != null)
                 return top;
             top.Dispose();
         }
         return new FrameBuf(vw, vh);
     }
 
-    public static void Preallocate()
-    {
-        if (FreeBufs.Count > 0) return;
-        int vw = Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN));
-        int vh = Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN));
-        FreeBufs.Push(new FrameBuf(vw, vh));
-    }
-
-    public static void FreePool()
+    public static void TrimIdle()
     {
         while (FreeBufs.Count > 0)
             FreeBufs.Pop().Dispose();
         _fastDib?.Dispose();
         _fastDib = null;
+        RawBuf.TrimIdle();
     }
 
-    // Sub-5ms direct screen grab for rapid PrtScn / Alt+PrtScn: skips EnumWindows, skips WriteableBitmap, skips RenderTargetBitmap
-    internal static unsafe DirectGrab GrabDirect(int mode, bool fullAllMonitors, IntPtr ignoreHwnd, PxRect? activeOverlayLocalBox, bool needPreviewBmp, bool includeCursor = false)
+    public static void FreePool() => TrimIdle();
+
+    // Sub-5ms direct screen grab for rapid PrtScn / Alt+PrtScn: VirtualAlloc RawBuf (0 LOH), skips EnumWindows/WriteableBitmap/RTB
+    internal static DirectGrab GrabDirect(int mode, bool fullAllMonitors, IntPtr ignoreHwnd, PxRect? activeOverlayLocalBox, bool includeCursor = false)
     {
         PxRect globalRc = ResolveDirectGlobalRect(mode, fullAllMonitors, ignoreHwnd, activeOverlayLocalBox, out IntPtr activeHwnd);
         var (winTitle, winProc) = Win32.ReadWindowMeta(activeHwnd != IntPtr.Zero ? activeHwnd : ResolveActiveDesktopHwnd(ignoreHwnd));
@@ -822,55 +849,44 @@ public sealed class Shot
         if (includeCursor)
             DrawCursorOnDc(dib.Mdc, globalRc.X, globalRc.Y, w, h);
 
-        byte[] raw = ArrayPool<byte>.Shared.Rent(rawBytes);
-        BitmapSource? preview = null;
+        var raw = RawBuf.Rent(rawBytes);
+        uint* dibBase = (uint*) dib.Bits;
+        byte* rawBase = raw.Ptr;
+        int dibW = dib.W;
+        int wPairs = w >> 1;
+        bool oddW = (w & 1) != 0;
 
-        fixed (byte* pRaw = raw)
+        if ((long) w * h >= 500_000)
         {
-            uint* dibBase = (uint*) dib.Bits;
-            byte* rawBase = pRaw;
-            int dibW = dib.W;
-            int wPairs = w >> 1;
-            bool oddW = (w & 1) != 0;
-
-            if ((long) w * h >= 500_000)
+            Parallel.For(0, h, y =>
             {
-                Parallel.For(0, h, y =>
-                {
-                    uint* sRow = dibBase + (long) y * dibW;
-                    uint* dRow = (uint*) (rawBase + (long) y * stride);
-                    ulong* s64 = (ulong*) sRow;
-                    ulong* d64 = (ulong*) dRow;
-                    for (int i = 0; i < wPairs; i++)
-                        d64[i] = s64[i] | 0xFF000000FF000000UL;
-                    if (oddW)
-                        dRow[w - 1] = sRow[w - 1] | 0xFF000000u;
-                });
-            }
-            else
+                uint* sRow = dibBase + (long) y * dibW;
+                uint* dRow = (uint*) (rawBase + (long) y * stride);
+                ulong* s64 = (ulong*) sRow;
+                ulong* d64 = (ulong*) dRow;
+                for (int i = 0; i < wPairs; i++)
+                    d64[i] = s64[i] | 0xFF000000FF000000UL;
+                if (oddW)
+                    dRow[w - 1] = sRow[w - 1] | 0xFF000000u;
+            });
+        }
+        else
+        {
+            for (int y = 0; y < h; y++)
             {
-                for (int y = 0; y < h; y++)
-                {
-                    uint* sRow = dibBase + (long) y * dibW;
-                    uint* dRow = (uint*) (rawBase + (long) y * stride);
-                    ulong* s64 = (ulong*) sRow;
-                    ulong* d64 = (ulong*) dRow;
-                    for (int i = 0; i < wPairs; i++)
-                        d64[i] = s64[i] | 0xFF000000FF000000UL;
-                    if (oddW)
-                        dRow[w - 1] = sRow[w - 1] | 0xFF000000u;
-                }
-            }
-
-            if (needPreviewBmp)
-            {
-                preview = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, (IntPtr) pRaw, rawBytes, stride);
-                preview.Freeze();
+                uint* sRow = dibBase + (long) y * dibW;
+                uint* dRow = (uint*) (rawBase + (long) y * stride);
+                ulong* s64 = (ulong*) sRow;
+                ulong* d64 = (ulong*) dRow;
+                for (int i = 0; i < wPairs; i++)
+                    d64[i] = s64[i] | 0xFF000000FF000000UL;
+                if (oddW)
+                    dRow[w - 1] = sRow[w - 1] | 0xFF000000u;
             }
         }
 
         var meta = new NameFmt.CaptureMeta(w, h, winTitle, winProc);
-        return new DirectGrab(raw, w, h, stride, globalRc, preview, meta);
+        return new DirectGrab(raw, w, h, stride, globalRc, meta);
     }
 
     private static IntPtr ResolveActiveDesktopHwnd(IntPtr ignoreHwnd)
@@ -920,7 +936,6 @@ public sealed class Shot
             return fgRc;
         }
 
-        // If foreground window was our own excluded MainWindow, grab the topmost visible non-excluded window directly behind it
         if (ignoreHwnd != IntPtr.Zero)
         {
             PxRect fallbackWin = default;
@@ -1009,7 +1024,7 @@ public sealed class Shot
         return fallback;
     }
 
-    public static unsafe Shot Capture(
+    public static Shot Capture(
         IReadOnlySet<IntPtr>? excludeSnapHwnds = null,
         IReadOnlyList<PxRect>? prioritySnapRects = null,
         bool includeCursor = false)
@@ -1021,46 +1036,24 @@ public sealed class Shot
 
         var fb = RentBuf(vw, vh);
 
-        // grab composited screen pixels FIRST (includes any currently visible stacked overlays!)
         IntPtr sdc = Win32.GetDC(IntPtr.Zero);
         Win32.BitBlt(fb.Mdc, 0, 0, vw, vh, sdc, vx, vy, Win32.SRCCOPY | Win32.CAPTUREBLT);
         Win32.ReleaseDC(IntPtr.Zero, sdc);
 
-        // Draw cursor onto GDI DIB BEFORE the 64-bit alpha clamp so XOR cursors (I-Beam / Crosshair) keep 0xFF alpha instead of punching 0x00 holes
+        // Draw cursor onto GDI DIB BEFORE in-place 64-bit alpha clamp so XOR cursors never punch 0x00 alpha holes
         if (includeCursor)
             DrawCursorOnDc(fb.Mdc, vx, vy, vw, vh);
 
-        var wb = fb.Bmp;
-        var buf = fb.Bgra;
-        wb.Lock();
-        try
-        {
-            int n = vw * vh;
-            ulong* src64 = (ulong*) fb.Bits;
-            ulong* wb64 = (ulong*) wb.BackBuffer;
-            fixed (byte* dstB = buf)
-            {
-                ulong* arr64 = (ulong*) dstB;
-                int n64 = n >> 1;
-                for (int i = 0; i < n64; i++)
-                {
-                    ulong v = src64[i] | 0xFF000000FF000000UL;
-                    wb64[i] = v;
-                    arr64[i] = v;
-                }
-                if ((n & 1) != 0)
-                {
-                    uint v = ((uint*) fb.Bits)[n - 1] | 0xFF000000u;
-                    ((uint*) wb.BackBuffer)[n - 1] = v;
-                    ((uint*) dstB)[n - 1] = v;
-                }
-            }
-            wb.AddDirtyRect(new Int32Rect(0, 0, vw, vh));
-        }
-        finally
-        {
-            wb.Unlock();
-        }
+        // Stamp opaque 0xFF alpha in-place on the single shared section (zero copy!)
+        int n = vw * vh;
+        ulong* p64 = (ulong*) fb.Bits;
+        int n64 = n >> 1;
+        for (int i = 0; i < n64; i++)
+            p64[i] |= 0xFF000000FF000000UL;
+        if ((n & 1) != 0)
+            ((uint*) fb.Bits)[n - 1] |= 0xFF000000u;
+
+        fb.Bmp!.Invalidate();
 
         var mons = GrabMonitors(vx, vy, vw, vh);
         var wins = GrabWindows(vx, vy, vw, vh, mons, excludeSnapHwnds, prioritySnapRects);
@@ -1073,8 +1066,12 @@ public sealed class Shot
         return new Shot
         {
             _buf = fb,
+            _interopBmp = fb.Bmp,
             Vx = vx, Vy = vy, W = vw, H = vh,
-            Bgra = buf, Bmp = wb, Mons = mons, SnapWins = wins,
+            PixelStride = fb.Stride,
+            PixelData = fb.Bits,
+            Bmp = fb.Bmp,
+            Mons = mons, SnapWins = wins,
             ActiveTitle = actTitle,
             ActiveProcess = actProc
         };
@@ -1117,7 +1114,6 @@ public sealed class Shot
             {
                 bmpW = bmMask.bmWidth;
                 int mh = Math.Abs(bmMask.bmHeight);
-                // 1bpp monochrome/XOR cursors pack stacked AND + XOR masks into a single 1x2 strip
                 bmpH = (!ii.fIcon && mh >= bmpW * 2) ? mh / 2 : mh;
             }
 

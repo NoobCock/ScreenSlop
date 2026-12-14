@@ -173,11 +173,32 @@ public partial class OverlayWin : Window
         if (!IsEngaged) return;
         IsEngaged = false;
 
-        HideImmediate();
+        StopSnapAnim();
+        if (HudCanvas.IsMouseCaptured)
+            HudCanvas.ReleaseMouseCapture();
+        InlineTxt.Visibility = Visibility.Collapsed;
+        HideToolbar();
+        Win32.SetCloak(Hwnd, true);
 
         var cb = _onDone;
         _onDone = null;
         _shot = null;
+        _active = null;
+        _creating = null;
+        _editingTxt = null;
+        _items.Clear();
+        _undo.Clear();
+        _redo.Clear();
+
+        // Render an empty frame BEFORE Hide() so WPF MIL immediately drops its retained native ref to _shot.Bmp
+        Surface.InvalidateVisual();
+        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+
+        Hide();
+        if (Hwnd != IntPtr.Zero)
+            Win32.SetWindowPos(Hwnd, IntPtr.Zero, 0, 0, 64, 64,
+                Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_HIDEWINDOW);
+
         cb?.Invoke();
     }
 

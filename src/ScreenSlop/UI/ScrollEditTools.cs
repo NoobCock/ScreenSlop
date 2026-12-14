@@ -379,14 +379,9 @@ public partial class ScrollEditWin
         PushUndo();
 
         int cw = rc.W, ch = rc.H;
-        int dstStride = cw * 4;
-        int srcStride = _shot.W * 4;
-        byte[] croppedBgra = new byte[ch * dstStride];
-        for (int y = 0; y < ch; y++)
-            Buffer.BlockCopy(_shot.Bgra, ((rc.Y + y) * srcStride) + rc.X * 4, croppedBgra, y * dstStride, dstStride);
-
         IntPtr hMon = _shot.Mons.Count > 0 ? _shot.Mons[0].Handle : IntPtr.Zero;
-        _shot = Shot.FromStandaloneBgra(croppedBgra, cw, ch, _shot.Vx + rc.X, _shot.Vy + rc.Y, EffScale(), hMon);
+        byte* srcOrigin = _shot.PixelPtr + (long) rc.Y * _shot.PixelStride + (rc.X << 2);
+        _shot = Shot.FromStandalonePtr(srcOrigin, cw, ch, _shot.PixelStride, _shot.Vx + rc.X, _shot.Vy + rc.Y, EffScale(), hMon);
         foreach (var it in _items)
             it.MoveBy(-rc.X, -rc.Y);
 

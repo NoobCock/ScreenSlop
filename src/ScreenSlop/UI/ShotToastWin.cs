@@ -23,13 +23,14 @@ internal sealed class ToastItem
     internal readonly ShotToastWin Host;
     internal readonly int Mode;   // 1 = iOS, 2 = Photo
     internal readonly int Anchor; // 0=BL, 1=BR, 2=TL, 3=TR, 4=BC, 5=TC
-    internal readonly BitmapSource Bmp;
+    internal BitmapSource? Bmp;
     internal readonly PxRect GlobalSrc;
     internal NameFmt.CaptureMeta? Meta;
 
     internal string SavedPath;
     internal string TempPath = "";
     internal Task<string>? SaveTask;
+    internal Task<BitmapSource>? ThumbTask;
 
     internal readonly FrameworkElement Card;
     internal DependencyObject? ScaleTargetA;
@@ -55,7 +56,7 @@ internal sealed class ToastItem
     internal bool DraggingSwipe;
     internal Point SwipeDown;
 
-    internal ToastItem(ShotToastWin host, int mode, int anchor, BitmapSource bmp, PxRect globalSrc, string savedPath, FrameworkElement card)
+    internal ToastItem(ShotToastWin host, int mode, int anchor, BitmapSource? bmp, PxRect globalSrc, string savedPath, FrameworkElement card)
     {
         Host = host;
         Mode = mode;
@@ -81,6 +82,36 @@ internal sealed class ToastItem
                 SavedPath = res;
         }
         catch { }
+    }
+
+    internal void ReleaseVisualRefs()
+    {
+        Card.BeginAnimation(UIElement.OpacityProperty, null);
+        AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        AnimTr.BeginAnimation(TranslateTransform.XProperty, null);
+        AnimTr.BeginAnimation(TranslateTransform.YProperty, null);
+        DeckSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        DeckSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        DeckTr.BeginAnimation(TranslateTransform.XProperty, null);
+        DeckTr.BeginAnimation(TranslateTransform.YProperty, null);
+        WhiteVeil?.BeginAnimation(UIElement.OpacityProperty, null);
+        OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty, null);
+        BlurFx?.BeginAnimation(BlurEffect.RadiusProperty, null);
+
+        Card.CacheMode = null;
+        if (ImgVisual != null)
+        {
+            ImgVisual.Effect = null;
+            ImgVisual.Source = null;
+        }
+        if (ScaleTargetA is ImageBrush ib)
+            ib.ImageSource = null;
+
+        Bmp = null;
+        GpuThumb = null;
+        ThumbTask = null;
+        SaveTask = null;
     }
 }
 
@@ -126,6 +157,32 @@ internal sealed class ShotToastWin
         var host = new ShotToastWin(primary);
         host.EnsureHwnd();
         Hosts[primary] = host;
+    }
+
+    public static bool HasActiveItems
+    {
+        get
+        {
+            foreach (var h in Hosts.Values)
+                if (h._items.Count > 0) return true;
+            return false;
+        }
+    }
+
+    public static void TrimIdle()
+    {
+        var drop = new List<IntPtr>();
+        foreach (var kv in Hosts)
+        {
+            if (kv.Value._items.Count == 0)
+            {
+                // Actually dispose the cloaked HwndSource so WPF MIL drops its 32-48MB full-monitor D3D9 swapchain!
+                kv.Value.DestroyHost();
+                drop.Add(kv.Key);
+            }
+        }
+        foreach (var k in drop)
+            Hosts.Remove(k);
     }
 
     public static void ShutdownPool()
@@ -190,15 +247,9 @@ internal sealed class ShotToastWin
         }
     }
 
-    public static ToastItem? ShowToast(int mode, BitmapSource bmp, Shot shot, PxRect localRc, string savedPath, bool expectSavedFile = false)
-    {
-        if (mode is not (1 or 2) || localRc.Empty) return null;
-        var globalRc = new PxRect(shot.Vx + localRc.X, shot.Vy + localRc.Y, localRc.W, localRc.H);
-        var meta = shot.BuildMeta(bmp.PixelWidth, bmp.PixelHeight, localRc);
-        return ShowToastGlobal(mode, bmp, globalRc, savedPath, expectSavedFile, meta);
-    }
-
-    public static ToastItem? ShowToastGlobal(int mode, BitmapSource bmp, PxRect globalRc, string savedPath, bool expectSavedFile = false, NameFmt.CaptureMeta? meta = null)
+    internal static unsafe ToastItem? ShowToastFromRaw(
+        int mode, RawBuf raw, int srcW, int srcH, int srcStride,
+        PxRect globalRc, string savedPath, bool expectSavedFile, bool keepFullBmp, NameFmt.CaptureMeta? meta = null)
     {
         if (mode is not (1 or 2) || globalRc.Empty) return null;
 
@@ -206,14 +257,16 @@ internal sealed class ShotToastWin
         if (disp == null) return null;
 
         if (disp.CheckAccess())
-            return ShowCore(mode, bmp, globalRc, savedPath, expectSavedFile, meta);
+            return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, savedPath, expectSavedFile, keepFullBmp, meta);
 
         ToastItem? created = null;
-        disp.Invoke(() => created = ShowCore(mode, bmp, globalRc, savedPath, expectSavedFile, meta));
+        disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, savedPath, expectSavedFile, keepFullBmp, meta));
         return created;
     }
 
-    private static ToastItem? ShowCore(int mode, BitmapSource bmp, PxRect globalRc, string savedPath, bool expectSavedFile, NameFmt.CaptureMeta? meta)
+    private static ToastItem? ShowRawCore(
+        int mode, RawBuf raw, int srcW, int srcH, int srcStride,
+        PxRect globalRc, string savedPath, bool expectSavedFile, bool keepFullBmp, NameFmt.CaptureMeta? meta)
     {
         var pt = new Win32.POINT
         {
@@ -231,7 +284,7 @@ internal sealed class ShotToastWin
             Hosts[hMon] = host;
         }
         host.EnsureHwnd();
-        var created = host.SpawnItem(mode, bmp, globalRc, savedPath, expectSavedFile, mi);
+        var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, savedPath, expectSavedFile, keepFullBmp, mi);
         if (created != null) created.Meta = meta;
         return created;
     }
@@ -262,6 +315,7 @@ internal sealed class ShotToastWin
             it.Closing = true;
             it.DwellTimer?.Stop();
             if (it.Card.IsMouseCaptured) it.Card.ReleaseMouseCapture();
+            it.ReleaseVisualRefs();
         }
         _items.Clear();
         _root.Children.Clear();
@@ -272,17 +326,15 @@ internal sealed class ShotToastWin
     {
         if (_hwnd != IntPtr.Zero && _src is { IsDisposed: false }) return;
 
+        // Start tiny (64x64 cloaked) so idle tray footprint pays ~0MB instead of a 32-48MB 4K D3D9 swapchain at boot
         int initX = 0, initY = 0, initW = 64, initH = 64;
         var mi = new Win32.MONITORINFO { cbSize = Marshal.SizeOf<Win32.MONITORINFO>() };
-        if (_hMon != IntPtr.Zero && Win32.GetMonitorInfo(_hMon, ref mi) && mi.rcMonitor.W > 0 && mi.rcMonitor.H > 0)
+        if (_hMon != IntPtr.Zero && Win32.GetMonitorInfo(_hMon, ref mi))
         {
             initX = mi.rcMonitor.Left;
             initY = mi.rcMonitor.Top;
-            initW = mi.rcMonitor.W;
-            initH = mi.rcMonitor.H;
         }
 
-        // Pre-allocate full-monitor D3D9 swapchain while cloaked so Frame 0 never stalls resizing 64x64 -> 4K
         var p = new HwndSourceParameters("ScreenSlopToast")
         {
             PositionX = initX,
@@ -348,6 +400,9 @@ internal sealed class ShotToastWin
             Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
             {
                 _root.Children.Remove(dummy);
+                if (_items.Count == 0 && _hwnd != IntPtr.Zero && _winW <= 64 && _winH <= 64)
+                    Win32.SetWindowPos(_hwnd, IntPtr.Zero, _winL, _winT, 64, 64,
+                        Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_HIDEWINDOW);
             }));
         }
     }
@@ -437,7 +492,9 @@ internal sealed class ShotToastWin
         _root.Height = wH / ws;
     }
 
-    private ToastItem SpawnItem(int mode, BitmapSource bmp, PxRect globalSrc, string savedPath, bool expectSavedFile, Win32.MONITORINFO mi)
+    private unsafe ToastItem SpawnItemFromRaw(
+        int mode, RawBuf raw, int srcW, int srcH, int srcStride,
+        PxRect globalSrc, string savedPath, bool expectSavedFile, bool keepFullBmp, Win32.MONITORINFO mi)
     {
         double monScale = 1.0;
         if (Win32.GetDpiForMonitor(_hMon, Win32.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX > 0)
@@ -456,12 +513,11 @@ internal sealed class ShotToastWin
         int anchor = Math.Clamp(mode == 1 ? cfg.IosPos : cfg.PhotoPos, 0, 5);
         int longEdgePx = Math.Clamp(mode == 1 ? cfg.IosSize : cfg.PhotoSize, minPreviewPx, maxPreviewPx);
 
-        // 1 local unit on cardElem renders at u * ws = monScale physical pixels; dividing by monScale nails exact physical px size
         double outerLongLocal = Math.Max(mode == 1 ? 61.0 : 52.0, longEdgePx / Math.Max(0.5, monScale));
         double frameLocal = mode == 1 ? 9.0 : 0.0;
         double imgLongLocal = Math.Max(52.0, outerLongLocal - frameLocal);
 
-        double aspect = Math.Clamp(bmp.PixelWidth / (double) Math.Max(1, bmp.PixelHeight), 0.35, 3.0);
+        double aspect = Math.Clamp(srcW / (double) Math.Max(1, srcH), 0.35, 3.0);
         double imgW, imgH;
         if (aspect >= 1.0)
         {
@@ -480,16 +536,19 @@ internal sealed class ShotToastWin
         const double iosPad = 30.0;
         int padPx = mode == 1 ? Math.Max(16, (int) Math.Ceiling(iosPad * monScale)) : 0;
 
-        BitmapSource? immediateGpuBmp = null;
-        if (mode == 2)
+        // Only allocate a 16-33MB full-res BitmapSource if the toast actually needs unsaved / lossless-edit pixels on click
+        BitmapSource? fullBmp = null;
+        if (keepFullBmp)
         {
-            // Photo mode reveals immediately: use single-tile downsampled GPU thumb when source exceeds 1280px
-            immediateGpuBmp = Math.Max(bmp.PixelWidth, bmp.PixelHeight) > 1280
-                ? BuildMirrorPaddedThumb(bmp, innerPxW, innerPxH, padPx: 0)
-                : bmp;
+            fullBmp = BitmapSource.Create(srcW, srcH, 96, 96, PixelFormats.Pbgra32, null, raw.Handle, srcH * srcStride, srcStride);
+            fullBmp.Freeze();
         }
 
-        var cardElem = BuildCardVisual(mode, immediateGpuBmp ?? bmp, imgW, imgH, iosPad, hasFile,
+        BitmapSource? immediateGpuBmp = null;
+        if (mode == 2)
+            immediateGpuBmp = BuildMirrorPaddedThumbFromPtr(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, padPx: 0);
+
+        var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, hasFile,
             out var targetA, out var targetB, out var imgVis, out var veil, out var borderBr, out var blurFx, out double startBlur);
 
         double cardW = mode == 1 ? imgW + 9 : imgW;
@@ -499,12 +558,10 @@ internal sealed class ShotToastWin
         cardElem.LayoutTransform = new ScaleTransform(u, u);
         cardElem.RenderTransformOrigin = new Point(0.5, 0.5);
 
-        // GPU BitmapCache turns the entire 13.7x -> 1.0x shrink into a single D3D9 textured quad (2 triangles) instead of
-        // per-frame 4K rounded-clip tessellation. Cap texture <= 1024px so it always fits one native D3D9 VRAM tile!
         double cacheScale = Math.Clamp(1024.0 / Math.Max(1.0, Math.Max(cardW, cardH) * u), 1.0, 2.0);
         cardElem.CacheMode = new BitmapCache(cacheScale);
 
-        var item = new ToastItem(this, mode, anchor, bmp, globalSrc, savedPath, cardElem)
+        var item = new ToastItem(this, mode, anchor, fullBmp, globalSrc, savedPath, cardElem)
         {
             ScaleTargetA = targetA,
             ScaleTargetB = targetB,
@@ -526,29 +583,32 @@ internal sealed class ShotToastWin
 
         if (mode == 1)
         {
-            // Build tiny ~280KB mirror-padded single-tile GPU texture off the UI thread during the 600ms white flash!
-            if (bmp.IsFrozen)
+            // Ref-count RawBuf so background downsampler reads straight from VirtualAlloc with ZERO 16MB BitmapSource copy!
+            var pinnedRaw = raw.AddRef();
+            var thumbTask = Task.Run(() =>
             {
-                _ = Task.Run(() => BuildMirrorPaddedThumb(bmp, innerPxW, innerPxH, padPx))
-                    .ContinueWith(t =>
-                    {
-                        if (t.Status != TaskStatus.RanToCompletion) return;
-                        var thumb = t.Result;
-                        Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
-                        {
-                            item.GpuThumb = thumb;
-                            if (!item.Closing && item.ImgVisual != null)
-                                item.ImgVisual.Source = thumb;
-                        }));
-                    }, TaskScheduler.Default);
-            }
-            else
+                try
+                {
+                    return BuildMirrorPaddedThumbFromPtr(pinnedRaw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, padPx);
+                }
+                finally
+                {
+                    pinnedRaw.Dispose();
+                }
+            });
+            item.ThumbTask = thumbTask;
+            _ = thumbTask.ContinueWith(t =>
             {
-                var thumb = BuildMirrorPaddedThumb(bmp, innerPxW, innerPxH, padPx);
-                item.GpuThumb = thumb;
-                if (item.ImgVisual != null)
-                    item.ImgVisual.Source = thumb;
-            }
+                if (t.Status != TaskStatus.RanToCompletion) return;
+                var thumb = t.Result;
+                Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+                {
+                    if (item.Closing) return;
+                    item.GpuThumb = thumb;
+                    if (item.ImgVisual != null)
+                        item.ImgVisual.Source = thumb;
+                }));
+            }, TaskScheduler.Default);
         }
 
         var tg = new TransformGroup();
@@ -607,7 +667,7 @@ internal sealed class ShotToastWin
     }
 
     private static FrameworkElement BuildCardVisual(
-        int mode, BitmapSource gpuBmp, double imgW, double imgH, double iosPad, bool hasFile,
+        int mode, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad, bool hasFile,
         out DependencyObject? targetA, out DependencyObject? targetB,
         out Image? imgVis, out Rectangle? veil, out SolidColorBrush? borderBr,
         out BlurEffect? blurFx, out double startBlur)
@@ -722,102 +782,86 @@ internal sealed class ShotToastWin
         }
     }
 
-    // Area-averaged downsampler + mirror gutter baker (GL_MIRRORED_REPEAT in ~1ms): eliminates 33MB 4K GPU uploads & FlipXY software fallback!
-    private static unsafe BitmapSource BuildMirrorPaddedThumb(BitmapSource src, int innerW, int innerH, int padPx)
+    // Area-averaged downsampler + mirror gutter baker straight from unmanaged RawBuf (zero ArrayPool / zero 16MB copy!)
+    private static unsafe BitmapSource BuildMirrorPaddedThumbFromPtr(byte* sp, int srcW, int srcH, int srcStride, int innerW, int innerH, int padPx)
     {
-        BitmapSource bgraSrc = src.Format == PixelFormats.Bgra32 || src.Format == PixelFormats.Pbgra32
-            ? src
-            : new FormatConvertedBitmap(src, PixelFormats.Bgra32, null, 0);
+        srcW = Math.Max(1, srcW);
+        srcH = Math.Max(1, srcH);
 
-        int srcW = Math.Max(1, bgraSrc.PixelWidth);
-        int srcH = Math.Max(1, bgraSrc.PixelHeight);
-        int srcStride = srcW * 4;
-        byte[] srcBuf = System.Buffers.ArrayPool<byte>.Shared.Rent(srcH * srcStride);
-        try
+        int outW = innerW + padPx * 2;
+        int outH = innerH + padPx * 2;
+        int outStride = outW * 4;
+        byte[] dst = new byte[outH * outStride];
+
+        fixed (byte* pDst = dst)
         {
-            bgraSrc.CopyPixels(new Int32Rect(0, 0, srcW, srcH), srcBuf, srcStride, 0);
+            byte* dp = pDst;
+            double sxStep = srcW / (double) innerW;
+            double syStep = srcH / (double) innerH;
+            int tapsX = Math.Clamp((int) Math.Ceiling(sxStep * 0.5), 1, 4);
+            int tapsY = Math.Clamp((int) Math.Ceiling(syStep * 0.5), 1, 4);
+            int tapCount = tapsX * tapsY;
 
-            int outW = innerW + padPx * 2;
-            int outH = innerH + padPx * 2;
-            int outStride = outW * 4;
-            byte[] dst = new byte[outH * outStride];
-
-            fixed (byte* pSrc = srcBuf)
-            fixed (byte* pDst = dst)
+            Parallel.For(0, innerH, y =>
             {
-                byte* sp = pSrc;
-                byte* dp = pDst;
-                double sxStep = srcW / (double) innerW;
-                double syStep = srcH / (double) innerH;
-                int tapsX = Math.Clamp((int) Math.Ceiling(sxStep * 0.5), 1, 4);
-                int tapsY = Math.Clamp((int) Math.Ceiling(syStep * 0.5), 1, 4);
-                int tapCount = tapsX * tapsY;
+                uint* dRow = (uint*) (dp + (long) (y + padPx) * outStride) + padPx;
+                double y0 = y * syStep;
+                double ySub = syStep / tapsY;
 
-                Parallel.For(0, innerH, y =>
+                for (int x = 0; x < innerW; x++)
                 {
-                    uint* dRow = (uint*) (dp + (long) (y + padPx) * outStride) + padPx;
-                    double y0 = y * syStep;
-                    double ySub = syStep / tapsY;
+                    double x0 = x * sxStep;
+                    double xSub = sxStep / tapsX;
+                    int sb = 0, sg = 0, sr = 0;
 
-                    for (int x = 0; x < innerW; x++)
+                    for (int ty = 0; ty < tapsY; ty++)
                     {
-                        double x0 = x * sxStep;
-                        double xSub = sxStep / tapsX;
-                        int sb = 0, sg = 0, sr = 0;
-
-                        for (int ty = 0; ty < tapsY; ty++)
+                        int sy = Math.Clamp((int) (y0 + (ty + 0.5) * ySub), 0, srcH - 1);
+                        byte* sRow = sp + (long) sy * srcStride;
+                        for (int tx = 0; tx < tapsX; tx++)
                         {
-                            int sy = Math.Clamp((int) (y0 + (ty + 0.5) * ySub), 0, srcH - 1);
-                            byte* sRow = sp + (long) sy * srcStride;
-                            for (int tx = 0; tx < tapsX; tx++)
-                            {
-                                int sx = Math.Clamp((int) (x0 + (tx + 0.5) * xSub), 0, srcW - 1);
-                                int o = sx << 2;
-                                sb += sRow[o];
-                                sg += sRow[o + 1];
-                                sr += sRow[o + 2];
-                            }
-                        }
-
-                        dRow[x] = 0xFF000000u |
-                                  ((uint) ((sr + (tapCount >> 1)) / tapCount) << 16) |
-                                  ((uint) ((sg + (tapCount >> 1)) / tapCount) << 8) |
-                                  (uint) ((sb + (tapCount >> 1)) / tapCount);
-                    }
-                });
-
-                if (padPx > 0)
-                {
-                    for (int y = padPx; y < padPx + innerH; y++)
-                    {
-                        uint* row = (uint*) (dp + (long) y * outStride);
-                        for (int p = 0; p < padPx; p++)
-                        {
-                            int ml = Math.Min(innerW - 1, padPx - 1 - p);
-                            int mr = Math.Max(0, innerW - 1 - p);
-                            row[p] = row[padPx + ml];
-                            row[padPx + innerW + p] = row[padPx + mr];
+                            int sx = Math.Clamp((int) (x0 + (tx + 0.5) * xSub), 0, srcW - 1);
+                            int o = sx << 2;
+                            sb += sRow[o];
+                            sg += sRow[o + 1];
+                            sr += sRow[o + 2];
                         }
                     }
 
+                    dRow[x] = 0xFF000000u |
+                              ((uint) ((sr + (tapCount >> 1)) / tapCount) << 16) |
+                              ((uint) ((sg + (tapCount >> 1)) / tapCount) << 8) |
+                              (uint) ((sb + (tapCount >> 1)) / tapCount);
+                }
+            });
+
+            if (padPx > 0)
+            {
+                for (int y = padPx; y < padPx + innerH; y++)
+                {
+                    uint* row = (uint*) (dp + (long) y * outStride);
                     for (int p = 0; p < padPx; p++)
                     {
-                        int mt = padPx + Math.Min(innerH - 1, padPx - 1 - p);
-                        int mb = padPx + Math.Max(0, innerH - 1 - p);
-                        Buffer.MemoryCopy(dp + (long) mt * outStride, dp + (long) p * outStride, outStride, outStride);
-                        Buffer.MemoryCopy(dp + (long) mb * outStride, dp + (long) (padPx + innerH + p) * outStride, outStride, outStride);
+                        int ml = Math.Min(innerW - 1, padPx - 1 - p);
+                        int mr = Math.Max(0, innerW - 1 - p);
+                        row[p] = row[padPx + ml];
+                        row[padPx + innerW + p] = row[padPx + mr];
                     }
                 }
-            }
 
-            var wb = BitmapSource.Create(outW, outH, 96, 96, PixelFormats.Pbgra32, null, dst, outStride);
-            wb.Freeze();
-            return wb;
+                for (int p = 0; p < padPx; p++)
+                {
+                    int mt = padPx + Math.Min(innerH - 1, padPx - 1 - p);
+                    int mb = padPx + Math.Max(0, innerH - 1 - p);
+                    Buffer.MemoryCopy(dp + (long) mt * outStride, dp + (long) p * outStride, outStride, outStride);
+                    Buffer.MemoryCopy(dp + (long) mb * outStride, dp + (long) (padPx + innerH + p) * outStride, outStride, outStride);
+                }
+            }
         }
-        finally
-        {
-            System.Buffers.ArrayPool<byte>.Shared.Return(srcBuf);
-        }
+
+        var wb = BitmapSource.Create(outW, outH, 96, 96, PixelFormats.Pbgra32, null, dst, outStride);
+        wb.Freeze();
+        return wb;
     }
 
     private void StartIosAnim(ToastItem item, Win32.MONITORINFO mi, double ws, bool wasEmpty)
@@ -881,10 +925,14 @@ internal sealed class ShotToastWin
 
                 if (item.ImgVisual != null)
                 {
-                    if (item.ImgVisual.Source == null)
+                    if (item.ImgVisual.Source == null && item.ThumbTask != null)
                     {
-                        item.GpuThumb ??= BuildMirrorPaddedThumb(item.Bmp, item.InnerPxW, item.InnerPxH, item.PadPx);
-                        item.ImgVisual.Source = item.GpuThumb;
+                        try
+                        {
+                            item.GpuThumb ??= item.ThumbTask.GetAwaiter().GetResult();
+                            item.ImgVisual.Source = item.GpuThumb;
+                        }
+                        catch { }
                     }
                     item.ImgVisual.Visibility = Visibility.Visible;
                 }
@@ -1197,13 +1245,38 @@ internal sealed class ShotToastWin
         var cfg = App.Inst.Config;
         int act = Math.Clamp(cfg.PreviewClickAction, 0, 3);
 
-        // 1 = Built-in standalone scrollable & zoomable editor (no disk file needed!)
+        // 1 = Built-in standalone scrollable & zoomable editor
         if (act == 1)
         {
             var bmp = item.Bmp;
             var globalRc = item.GlobalSrc;
+            if (bmp == null)
+            {
+                string savedFile = item.SavedPath;
+                if (string.IsNullOrEmpty(savedFile) && item.SaveTask != null)
+                {
+                    try { savedFile = await item.SaveTask; } catch { }
+                    if (!string.IsNullOrEmpty(savedFile)) item.SavedPath = savedFile;
+                }
+                if (!string.IsNullOrEmpty(savedFile) && File.Exists(savedFile))
+                {
+                    try
+                    {
+                        var bi = new BitmapImage();
+                        bi.BeginInit();
+                        bi.CacheOption = BitmapCacheOption.OnLoad;
+                        bi.UriSource = new Uri(savedFile, UriKind.Absolute);
+                        bi.EndInit();
+                        bi.Freeze();
+                        bmp = bi;
+                    }
+                    catch { }
+                }
+            }
+
             BeginDismissItem(item, fast: true);
-            ScrollEditWin.OpenFromBitmap(bmp, globalRc);
+            if (bmp != null)
+                ScrollEditWin.OpenFromBitmap(bmp, globalRc);
             return;
         }
 
@@ -1217,7 +1290,7 @@ internal sealed class ShotToastWin
         // 2 = Show in folder: if AutoSave was off, persist to configured default save directory & select in Explorer
         if (act == 2)
         {
-            if (string.IsNullOrEmpty(path) || !File.Exists(path))
+            if ((string.IsNullOrEmpty(path) || !File.Exists(path)) && item.Bmp != null)
             {
                 path = await Exporter.SaveBitmapToDefaultAsync(item.Bmp, cfg, item.Meta);
                 if (!string.IsNullOrEmpty(path))
@@ -1264,7 +1337,7 @@ internal sealed class ShotToastWin
 
         // 0 = Default viewer, 3 = External editor -> use existing SavedPath if saved, else write clean temp file without polluting SaveDir
         string targetFile = (!string.IsNullOrEmpty(path) && File.Exists(path)) ? path : item.TempPath;
-        if (string.IsNullOrEmpty(targetFile) || !File.Exists(targetFile))
+        if ((string.IsNullOrEmpty(targetFile) || !File.Exists(targetFile)) && item.Bmp != null)
         {
             targetFile = await Exporter.SaveBitmapToTempAsync(item.Bmp, cfg);
             if (!string.IsNullOrEmpty(targetFile))
@@ -1339,8 +1412,10 @@ internal sealed class ShotToastWin
             item.Card.ReleaseMouseCapture();
         _items.Remove(item);
         _root.Children.Remove(item.Card);
+        item.ReleaseVisualRefs();
         PollCursorHit();
         ParkHostIfEmpty();
+        App.TryInst?.NotifyActivity();
     }
 
     private void ParkHostIfEmpty()

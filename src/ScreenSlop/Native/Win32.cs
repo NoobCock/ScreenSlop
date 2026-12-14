@@ -35,6 +35,15 @@ internal static class Win32
     public const uint PW_RENDERFULLCONTENT = 0x00000002;
     public const int WAVE_MAPPER = -1;
     public const uint WHDR_DONE = 0x00000001;
+    public const uint CALLBACK_EVENT = 0x00050000;
+
+    public const uint MEM_COMMIT = 0x1000;
+    public const uint MEM_RESERVE = 0x2000;
+    public const uint MEM_RELEASE = 0x8000;
+    public const uint PAGE_READWRITE = 0x04;
+    public const uint FILE_MAP_ALL_ACCESS = 0x000F001F;
+    public const uint SWP_NOZORDER = 0x0004;
+    public const uint SWP_HIDEWINDOW = 0x0080;
 
     [StructLayout(LayoutKind.Sequential)]
     public struct WAVEFORMATEX
@@ -372,6 +381,16 @@ internal static class Win32
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalLock(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern bool GlobalUnlock(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr hMem);
+    [DllImport("kernel32.dll")] public static extern IntPtr VirtualAlloc(IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
+    [DllImport("kernel32.dll")] public static extern bool VirtualFree(IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFileMapping(IntPtr hFile, IntPtr lpAttributes, uint flProtect, uint dwMaxHigh, uint dwMaxLow, string? lpName);
+    [DllImport("kernel32.dll")] public static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess, uint dwFileOffsetHigh, uint dwFileOffsetLow, UIntPtr dwNumberOfBytesToMap);
+    [DllImport("kernel32.dll")] public static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);
+    [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr hObject);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateEvent(IntPtr lpEventAttributes, bool bManualReset, bool bInitialState, string? lpName);
+    [DllImport("kernel32.dll")] public static extern bool SetEvent(IntPtr hEvent);
+    [DllImport("kernel32.dll")] public static extern bool ResetEvent(IntPtr hEvent);
+    [DllImport("kernel32.dll")] public static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
     [DllImport("gdi32.dll")] public static extern IntPtr CreateCompatibleDC(IntPtr hdc);
     [DllImport("gdi32.dll")] public static extern bool DeleteDC(IntPtr hdc);

@@ -195,15 +195,19 @@ public sealed class MosaicAnn : AnnItem
             int pw = _patchRc.W, ph = _patchRc.H;
             _patchBgra = new byte[pw * ph * 4];
 
-            fixed (byte* pSrc = shot.Bgra)
-            fixed (byte* pDst = _patchBgra)
+            byte* pSrc = shot.PixelPtr;
+            int srcStride = shot.PixelStride;
+            if (pSrc != null)
             {
-                for (int y = 0; y < ph; y++)
+                fixed (byte* pDst = _patchBgra)
                 {
-                    uint* sr = (uint*) (pSrc + (((long) (_patchRc.Y + y) * shot.W + _patchRc.X) << 2));
-                    uint* dr = (uint*) (pDst + ((long) y * pw << 2));
-                    for (int x = 0; x < pw; x++)
-                        dr[x] = sr[x] & 0x00FFFFFFu; // A=0 until finger actually smears here, nice try opaque bbox bug
+                    for (int y = 0; y < ph; y++)
+                    {
+                        uint* sr = (uint*) (pSrc + (long) (_patchRc.Y + y) * srcStride + (_patchRc.X << 2));
+                        uint* dr = (uint*) (pDst + ((long) y * pw << 2));
+                        for (int x = 0; x < pw; x++)
+                            dr[x] = sr[x] & 0x00FFFFFFu; // A=0 until finger actually smears here, nice try opaque bbox bug
+                    }
                 }
             }
 
