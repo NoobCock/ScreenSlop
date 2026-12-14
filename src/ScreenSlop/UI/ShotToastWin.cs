@@ -23,6 +23,7 @@ internal sealed partial class ShotToastWin
 
     private readonly Canvas _root;
     private readonly List<ToastItem> _items = new();
+    private readonly List<StickerMesh> _settlingMeshes = new();
     private DispatcherTimer? _hitTimer;
     private int _zCounter = 100;
     private int _hoveredAnchor = -1;
@@ -60,7 +61,7 @@ internal sealed partial class ShotToastWin
         get
         {
             foreach (var h in Hosts.Values)
-                if (h._items.Count > 0) return true;
+                if (h._items.Count > 0 || h._settlingMeshes.Count > 0) return true;
             return false;
         }
     }
@@ -70,7 +71,7 @@ internal sealed partial class ShotToastWin
         var drop = new List<IntPtr>();
         foreach (var kv in Hosts)
         {
-            if (kv.Value._items.Count == 0)
+            if (kv.Value._items.Count == 0 && kv.Value._settlingMeshes.Count == 0)
             {
                 // Actually dispose the cloaked HwndSource so WPF MIL drops its 32-48MB full-monitor D3D9 swapchain!
                 kv.Value.DestroyHost();
@@ -106,7 +107,7 @@ internal sealed partial class ShotToastWin
     {
         foreach (var h in Hosts.Values)
         {
-            if (h._items.Count == 0 || h._hwnd == IntPtr.Zero) continue;
+            if ((h._items.Count == 0 && h._settlingMeshes.Count == 0) || h._hwnd == IntPtr.Zero) continue;
             if (overlayHwnd != IntPtr.Zero && IsAbove(h._hwnd, overlayHwnd)) continue;
             Win32.SetWindowPos(h._hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0,
                 Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
@@ -191,6 +192,9 @@ internal sealed partial class ShotToastWin
     private void DestroyHost()
     {
         _hitTimer?.Stop();
+        foreach (var m in _settlingMeshes.ToArray())
+            m.FinishOrAbortImmediate(revealSticker: true);
+        _settlingMeshes.Clear();
         foreach (var it in _items)
             it.DwellTimer?.Stop();
         _items.Clear();
@@ -209,6 +213,9 @@ internal sealed partial class ShotToastWin
     {
         _hitTimer?.Stop();
         _hoveredAnchor = -1;
+        foreach (var m in _settlingMeshes.ToArray())
+            m.FinishOrAbortImmediate(revealSticker: true);
+        _settlingMeshes.Clear();
         foreach (var it in _items)
         {
             it.Closing = true;
@@ -283,23 +290,28 @@ internal sealed partial class ShotToastWin
         _root.Width = initW / ws;
         _root.Height = initH / ws;
 
-        // Pre-compile WPF's D3D9 BlurEffect HLSL pixel shader once while cloaked (0ms stall when iOS card lands)
+        // Pre-compile WPF's D3D9 BlurEffect & BrightenEffect HLSL pixel shaders once while cloaked (0ms stall on first shot)
         if (!_blurShaderWarmed)
         {
             _blurShaderWarmed = true;
-            var dummy = new Rectangle
+            var dummyHost = new Border
             {
                 Width = 16, Height = 16,
-                Fill = Brushes.White,
                 Opacity = 0.01,
                 IsHitTestVisible = false,
-                Effect = new BlurEffect { Radius = 8, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance }
+                Effect = new BrightenEffect { Amount = 0.5 },
+                Child = new Rectangle
+                {
+                    Width = 16, Height = 16,
+                    Fill = Brushes.White,
+                    Effect = new BlurEffect { Radius = 8, KernelType = KernelType.Gaussian, RenderingBias = RenderingBias.Performance }
+                }
             };
-            _root.Children.Add(dummy);
+            _root.Children.Add(dummyHost);
             Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.ContextIdle, new Action(() =>
             {
-                _root.Children.Remove(dummy);
-                if (_items.Count == 0 && _hwnd != IntPtr.Zero && _winW <= 64 && _winH <= 64)
+                _root.Children.Remove(dummyHost);
+                if (_items.Count == 0 && _settlingMeshes.Count == 0 && _hwnd != IntPtr.Zero && _winW <= 64 && _winH <= 64)
                     Win32.SetWindowPos(_hwnd, IntPtr.Zero, _winL, _winT, 64, 64,
                         Win32.SWP_NOZORDER | Win32.SWP_NOACTIVATE | Win32.SWP_HIDEWINDOW);
             }));
@@ -365,7 +377,7 @@ internal sealed partial class ShotToastWin
         int wW = Math.Max(1, mi.rcMonitor.W);
         int wH = Math.Max(1, mi.rcMonitor.H);
 
-        bool wasEmpty = _items.Count == 0;
+        bool wasEmpty = _items.Count == 0 && _settlingMeshes.Count == 0;
         if (wasEmpty)
         {
             Win32.SetCloak(_hwnd, true);
@@ -407,7 +419,7 @@ internal sealed partial class ShotToastWin
 
     private void ParkHostIfEmpty()
     {
-        if (_items.Count > 0) return;
+        if (_items.Count > 0 || _settlingMeshes.Count > 0) return;
         _hitTimer?.Stop();
         _hoveredAnchor = -1;
         _zCounter = 100;

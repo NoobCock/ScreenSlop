@@ -23,6 +23,31 @@ public static class Exporter
 
     public static bool HasPendingJobs => !InFlight.IsEmpty;
 
+    public static unsafe BitmapSource RenderIndependentBitmap(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items)
+    {
+        if (items.Count > 0 || shot.PixelPtr == null)
+            return RenderFinal(shot, rc, items);
+
+        rc = rc.Clamp(shot.W, shot.H);
+        int w = Math.Max(1, rc.W), h = Math.Max(1, rc.H);
+        int dstStride = w * 4;
+        byte[] pixels = new byte[h * dstStride];
+        fixed (byte* pDst = pixels)
+        {
+            byte* srcBase = shot.PixelPtr;
+            int srcStride = shot.PixelStride;
+            for (int y = 0; y < h; y++)
+            {
+                byte* s = srcBase + (long) (rc.Y + y) * srcStride + (rc.X << 2);
+                byte* d = pDst + (long) y * dstStride;
+                Buffer.MemoryCopy(s, d, dstStride, dstStride);
+            }
+        }
+        var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, dstStride);
+        bmp.Freeze();
+        return bmp;
+    }
+
     public static RenderTargetBitmap RenderFinal(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items)
     {
         rc = rc.Clamp(shot.W, shot.H);
@@ -127,7 +152,15 @@ public static class Exporter
     }
 
     private static bool NeedFullToastBmp(Cfg cfg, bool expectSavedFile, string ext)
-        => !expectSavedFile || (cfg.PreviewClickAction == 1 && ext is not (".png" or ".bmp"));
+    {
+        if (!expectSavedFile) return true;
+        if (cfg.AnyGestureUses(ToastAct.PinSticker) || cfg.AnyGestureUses(ToastAct.CopyImage))
+            return true;
+        bool lossy = ext is not (".png" or ".bmp");
+        if (lossy && (cfg.AnyGestureUses(ToastAct.BuiltInEditor) || cfg.AnyGestureUses(ToastAct.QuickSave) || cfg.AnyGestureUses(ToastAct.SaveAs)))
+            return true;
+        return false;
+    }
 
     public static async Task SaveAsOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, string path, Cfg cfg)
     {
@@ -422,6 +455,55 @@ public static class Exporter
             if (!dibTransferred && hDib != IntPtr.Zero) Win32.GlobalFree(hDib);
             if (!pngTransferred && hPng != IntPtr.Zero) Win32.GlobalFree(hPng);
         }
+    }
+
+    public static void CopyBitmapToClipboard(BitmapSource bmp)
+    {
+        int w = Math.Max(1, bmp.PixelWidth);
+        int h = Math.Max(1, bmp.PixelHeight);
+        int stride = w * 4;
+        using var raw = RawBuf.Rent(h * stride);
+        CopyBgraPixels(bmp, raw, stride);
+
+        long seq = Interlocked.Increment(ref _latestClipSeq);
+        byte[] png = Codec.Encode(raw, w, h, stride, ".png", 100);
+        IntPtr hDib = BuildDibGlobalMem(raw, w, h, stride);
+        IntPtr hPng = BuildBlobGlobalMem(png);
+        CommitClipboardHandles(seq, hDib, hPng);
+        App.TryInst?.NotifyActivity();
+    }
+
+    public static Task<string> SaveBitmapToPathAsync(BitmapSource bmp, string fullPath, Cfg cfg)
+    {
+        int w = Math.Max(1, bmp.PixelWidth);
+        int h = Math.Max(1, bmp.PixelHeight);
+        int stride = w * 4;
+        string ext = Path.GetExtension(fullPath).ToLowerInvariant();
+        if (string.IsNullOrEmpty(ext)) ext = cfg.DefaultExt;
+        int quality = cfg.ImgQuality;
+        string dir = Path.GetDirectoryName(fullPath) ?? "";
+
+        var raw = RawBuf.Rent(h * stride);
+        CopyBgraPixels(bmp, raw, stride);
+
+        return EnqueueTrackedJob(async () =>
+        {
+            await EncodeGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                byte[] data = Codec.Encode(raw, w, h, stride, ext, quality);
+                return WriteEncodedBytes(data, dir, fullPath);
+            }
+            catch
+            {
+                return "";
+            }
+            finally
+            {
+                EncodeGate.Release();
+                raw.Dispose();
+            }
+        });
     }
 
     public static Task<string> SaveBitmapToDefaultAsync(BitmapSource bmp, Cfg cfg, NameFmt.CaptureMeta? meta = null)

@@ -66,6 +66,7 @@ public partial class ScrollEditWin
         BtUndo.ToolTip = L.S("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)");
         BtRedo.ToolTip = L.S("重做 (Ctrl+Y)", "Redo (Ctrl+Y)");
 
+        BtPin.ToolTip = L.S("贴为磁贴 (F3)", "Pin as Sticker (F3)");
         BtCopyOnly.ToolTip = L.S("复制到剪贴板 (Ctrl+C)", "Copy to Clipboard (Ctrl+C)");
         BtSaveAs.ToolTip = L.S("另存为 (Ctrl+S)", "Save As (Ctrl+S)");
         BtQuickSave.ToolTip = L.S("快速保存", "Quick Save");
@@ -115,6 +116,7 @@ public partial class ScrollEditWin
         BtUndo.Click += (_, _) => DoUndo();
         BtRedo.Click += (_, _) => DoRedo();
 
+        BtPin.Click += (_, _) => PinFromEditorAndClose();
         BtCopyOnly.Click += (_, _) => CopyOnly();
         BtSaveAs.Click += async (_, _) => await SaveAsAsync();
         BtQuickSave.Click += async (_, _) => await QuickSaveAndCloseAsync();
@@ -772,6 +774,7 @@ public partial class ScrollEditWin
             return;
         }
 
+        if (k == Key.F3) { PinFromEditorAndClose(); e.Handled = true; return; }
         if (k == Key.V) { ExitCropMode(); SelectTool(ToolKind.None, toggleOff: false); e.Handled = true; return; }
         if (k == Key.C) { ToggleCropMode(); e.Handled = true; return; }
 
@@ -801,6 +804,28 @@ public partial class ScrollEditWin
     {
         if (_hwnd != IntPtr.Zero && Win32.GetWindowRect(_hwnd, out var rc))
             _shot.SetGlobalOrigin(rc.Left + (rc.W - _shot.W) / 2, rc.Top + (rc.H - _shot.H) / 2);
+    }
+
+    private void PinFromEditorAndClose()
+    {
+        CommitInlineText();
+        var rc = ActiveExportRect();
+        var bmp = Exporter.RenderIndependentBitmap(_shot, rc, _items);
+        var meta = _shot.BuildMeta(rc.W, rc.H, rc);
+
+        PxRect startRc = default;
+        if (_hwnd != IntPtr.Zero && Win32.GetWindowRect(_hwnd, out var wRc))
+        {
+            int sw = Math.Clamp((int) Math.Round(rc.W * _zoom), 64, Math.Max(64, wRc.W - 80));
+            int sh = Math.Clamp((int) Math.Round(rc.H * _zoom), 64, Math.Max(64, wRc.H - 120));
+            startRc = new PxRect(wRc.Left + (wRc.W - sw) / 2, wRc.Top + (wRc.H - sh) / 2, sw, sh);
+        }
+
+        Hide();
+        if (App.TryInst != null)
+            Sfx.Play(App.TryInst.Config.SfxDone);
+        StickerWin.Spawn(bmp, startRc, new Vector(0, -1), fromToast: true, meta: meta);
+        Close();
     }
 
     private void CopyOnly()

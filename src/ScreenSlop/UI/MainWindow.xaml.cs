@@ -48,7 +48,7 @@ public partial class MainWindow : Window
     public void RefreshHotkeys() => App.Inst.RefreshHotkeys();
     public void SyncHotkeyBadges() => HotkeySettings.SyncHotkeyBadges();
     public void OnDisplayMetricsChanged() => GeneralSettings.OnDisplayMetricsChanged();
-    public void SyncExternalEditorText(string path) => GeneralSettings.SyncExternalEditorText(path);
+    public void SyncGestureExternalText(int gestureIdx, string path) => GeneralSettings.SyncGestureExternalText(gestureIdx, path);
     public void OnThemeChanged() => AnnotationSettings.ApplyTheme();
 
     private void CancelPageInput()

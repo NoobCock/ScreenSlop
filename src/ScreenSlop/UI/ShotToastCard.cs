@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
@@ -14,6 +15,18 @@ namespace ScreenSlop;
 
 internal sealed partial class ShotToastWin
 {
+    private readonly struct FilterSpan
+    {
+        public readonly int Start;
+        public readonly float[] Weights;
+
+        public FilterSpan(int start, float[] weights)
+        {
+            Start = start;
+            Weights = weights;
+        }
+    }
+
     private unsafe ToastItem SpawnItemFromRaw(
         int mode, RawBuf raw, int srcW, int srcH, int srcStride,
         PxRect globalSrc, string savedPath, bool expectSavedFile, bool keepFullBmp, Win32.MONITORINFO mi)
@@ -22,7 +35,7 @@ internal sealed partial class ShotToastWin
         if (Win32.GetDpiForMonitor(_hMon, Win32.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX > 0)
             monScale = dpiX / 96.0;
 
-        bool wasEmpty = _items.Count == 0;
+        bool wasEmpty = _items.Count == 0 && _settlingMeshes.Count == 0;
         EnsureHostActiveOnMonitor(mi, monScale, out double ws, out double u);
 
         var cfg = App.Inst.Config;
@@ -36,32 +49,40 @@ internal sealed partial class ShotToastWin
         int longEdgePx = Math.Clamp(mode == 1 ? cfg.IosSize : cfg.PhotoSize, minPreviewPx, maxPreviewPx);
 
         double safeScale = Math.Max(0.5, monScale);
-        double outerLongLocal = Math.Max(mode == 1 ? 61.0 : 52.0, longEdgePx / safeScale);
-        double frameLocal = mode == 1 ? 9.0 : 0.0;
-        double imgLongLocal = Math.Max(52.0, outerLongLocal - frameLocal);
 
-        double realAspect = srcW / (double) Math.Max(1, srcH);
-        double cardAspect = Math.Clamp(realAspect, 0.30, 3.6);
-        double imgW, imgH;
-        if (cardAspect >= 1.0)
+        // Snap outer border + white rim padding to exact integer device pixels so 1:1 thumbnail texels never land at +0.5px!
+        int borderPx = mode == 1 ? Math.Max(1, (int) Math.Round(1.0 * safeScale)) : 0;
+        int rimPadPx = mode == 1 ? Math.Max(2, (int) Math.Round(3.0 * safeScale)) : 0;
+        int framePx = (borderPx + rimPadPx) * 2;
+        double borderDip = borderPx / safeScale;
+        double rimPadDip = rimPadPx / safeScale;
+        double frameDip = framePx / safeScale;
+
+        int maxInnerLongPx = Math.Max(16, longEdgePx - framePx);
+        int minFloorPx = Math.Max(6, (int) Math.Round(6.0 * safeScale));
+
+        int safeSrcW = Math.Max(1, srcW);
+        int safeSrcH = Math.Max(1, srcH);
+        int fitPxW, fitPxH;
+        if (safeSrcW >= safeSrcH)
         {
-            imgW = imgLongLocal;
-            imgH = Math.Max(28.0, Math.Round(imgLongLocal / cardAspect, 1));
+            fitPxW = maxInnerLongPx;
+            fitPxH = Math.Max(1, (int) Math.Round(maxInnerLongPx * (safeSrcH / (double) safeSrcW)));
         }
         else
         {
-            imgH = imgLongLocal;
-            imgW = Math.Max(28.0, Math.Round(imgLongLocal * cardAspect, 1));
+            fitPxH = maxInnerLongPx;
+            fitPxW = Math.Max(1, (int) Math.Round(maxInnerLongPx * (safeSrcW / (double) safeSrcH)));
         }
 
         bool hasFile = expectSavedFile || (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath));
-        int innerPxW = Math.Max(16, (int) Math.Round(imgW * safeScale));
-        int innerPxH = Math.Max(16, (int) Math.Round(imgH * safeScale));
+        int innerPxW = Math.Max(minFloorPx, fitPxW);
+        int innerPxH = Math.Max(minFloorPx, fitPxH);
         int padPx = mode == 1 ? Math.Max(22, (int) Math.Ceiling(40.0 * safeScale)) : 0;
 
         // Derive DIP sizes back from exact integer pixel dims so Image Stretch.Fill is 1:1 with zero rounding distortion
-        imgW = innerPxW / safeScale;
-        imgH = innerPxH / safeScale;
+        double imgW = innerPxW / safeScale;
+        double imgH = innerPxH / safeScale;
         double iosPad = padPx / safeScale;
 
         // Only allocate a 16-33MB full-res BitmapSource if the toast actually needs unsaved / lossless-edit pixels on click
@@ -74,13 +95,13 @@ internal sealed partial class ShotToastWin
 
         BitmapSource? immediateGpuBmp = null;
         if (mode == 2)
-            immediateGpuBmp = BuildMirrorPaddedThumbFromPtr(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, padPx: 0);
+            immediateGpuBmp = BuildMirrorPaddedThumbFromPtr(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx: 0);
 
-        var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, hasFile,
-            out var targetA, out var targetB, out var imgVis, out var veil, out var borderBr);
+        var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, borderDip, rimPadDip, hasFile,
+            out var targetA, out var targetB, out var imgVis, out var brightenHost, out var brightenFx, out var borderBr);
 
-        double cardW = mode == 1 ? imgW + 9 : imgW;
-        double cardH = mode == 1 ? imgH + 9 : imgH;
+        double cardW = mode == 1 ? imgW + frameDip : imgW;
+        double cardH = mode == 1 ? imgH + frameDip : imgH;
         cardElem.Width = cardW;
         cardElem.Height = cardH;
         cardElem.LayoutTransform = new ScaleTransform(u, u);
@@ -90,18 +111,23 @@ internal sealed partial class ShotToastWin
         cardElem.SnapsToDevicePixels = false;
         cardElem.UseLayoutRounding = false;
         RenderOptions.SetBitmapScalingMode(cardElem, BitmapScalingMode.Linear);
-        cardElem.CacheMode = new BitmapCache(cacheScale) { SnapsToDevicePixels = false, EnableClearType = false };
+        cardElem.CacheMode = new BitmapCache(cacheScale)
+        {
+            SnapsToDevicePixels = false,
+            EnableClearType = false
+        };
 
         var item = new ToastItem(this, mode, anchor, fullBmp, globalSrc, savedPath, cardElem)
         {
             ScaleTargetA = targetA,
             ScaleTargetB = targetB,
             ImgVisual = imgVis,
+            BrightenHost = brightenHost,
+            BrightenFx = brightenFx,
             GpuThumb = immediateGpuBmp,
             InnerPxW = innerPxW,
             InnerPxH = innerPxH,
             PadPx = padPx,
-            WhiteVeil = veil,
             OuterBorderBrush = borderBr,
             CardW = cardW,
             CardH = cardH,
@@ -112,13 +138,13 @@ internal sealed partial class ShotToastWin
 
         if (mode == 1)
         {
-            // Ref-count RawBuf so background downsampler reads straight from VirtualAlloc with ZERO 16MB BitmapSource copy!
+            // Ref-count RawBuf so background Lanczos-3 downsampler reads straight from VirtualAlloc with ZERO 16MB BitmapSource copy
             var pinnedRaw = raw.AddRef();
             var thumbTask = Task.Run(() =>
             {
                 try
                 {
-                    return BuildMirrorPaddedThumbFromPtr(pinnedRaw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, padPx);
+                    return BuildMirrorPaddedThumbFromPtr(pinnedRaw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx);
                 }
                 finally
                 {
@@ -130,12 +156,14 @@ internal sealed partial class ShotToastWin
             {
                 if (t.Status != TaskStatus.RanToCompletion) return;
                 var thumb = t.Result;
-                Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Normal, new Action(() =>
+                Application.Current?.Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(() =>
                 {
                     if (item.Closing) return;
                     item.GpuThumb = thumb;
                     if (item.ImgVisual != null)
                         item.ImgVisual.Source = thumb;
+                    if (item.FocusBlendLayer != null)
+                        item.FocusBlendLayer.Source = thumb;
                 }));
             }, TaskScheduler.Default);
         }
@@ -143,14 +171,15 @@ internal sealed partial class ShotToastWin
         var tg = new TransformGroup();
         tg.Children.Add(item.AnimSc);
         tg.Children.Add(item.DeckSc);
+        tg.Children.Add(item.PullSc);
+        tg.Children.Add(item.PullRot);
         tg.Children.Add(item.AnimTr);
         tg.Children.Add(item.DeckTr);
         cardElem.RenderTransform = tg;
 
-        cardElem.MouseLeftButtonDown += (_, e) => OnItemLeftDown(item, e);
+        cardElem.MouseDown += (_, e) => OnItemMouseDown(item, e);
         cardElem.MouseMove += (_, e) => OnItemMouseMove(item, e);
-        cardElem.MouseLeftButtonUp += (_, e) => OnItemLeftUp(item, e);
-        cardElem.MouseRightButtonUp += (_, e) => { e.Handled = true; BeginDismissItem(item, fast: true); };
+        cardElem.MouseUp += (_, e) => OnItemMouseUp(item, e);
 
         ComputeAnchorPos(anchor, mi, ws, u, item.EffW, item.EffH, out double baseX, out double baseY);
         item.BaseX = baseX;
@@ -181,41 +210,45 @@ internal sealed partial class ShotToastWin
         double wB = (mi.rcWork.Bottom - mi.rcMonitor.Top) / ws;
         double pad = 20.0 * u;
 
-        x = anchor switch
+        double rawX = anchor switch
         {
             1 or 3 => wR - effW - pad,
             4 or 5 => wL + (wR - wL - effW) * 0.5,
             _ => wL + pad
         };
 
-        y = anchor switch
+        double rawY = anchor switch
         {
             2 or 3 or 5 => wT + pad,
             _ => wB - effH - pad
         };
+
+        // Snap resting anchor to exact physical device pixels so 1:1 Lanczos texels never undergo sub-pixel bilinear softening
+        x = Math.Round(rawX * ws) / ws;
+        y = Math.Round(rawY * ws) / ws;
     }
 
     private static FrameworkElement BuildCardVisual(
-        int mode, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad, bool hasFile,
+        int mode, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad,
+        double borderDip, double rimPadDip, bool hasFile,
         out DependencyObject? targetA, out DependencyObject? targetB,
-        out Image? imgVis, out Rectangle? veil, out SolidColorBrush? borderBr)
+        out Image? imgVis, out UIElement? brightenHost, out BrightenEffect? brightenFx, out SolidColorBrush? borderBr)
     {
         _ = hasFile;
         string tip = ResolveClickTooltip();
 
         imgVis = null;
-        veil = null;
+        brightenHost = null;
+        brightenFx = null;
         borderBr = null;
 
         if (mode == 1)
         {
-            // Plain hardware Image backed by pre-mirror-padded single-tile thumbnail (NO ImageBrush TileMode.FlipXY CPU fallback!)
             var img = new Image
             {
                 Width = imgW + iosPad * 2.0,
                 Height = imgH + iosPad * 2.0,
                 Stretch = Stretch.Fill,
-                Visibility = Visibility.Collapsed,
                 Effect = new BlurEffect
                 {
                     Radius = Math.Clamp(Math.Min(imgW, imgH) * 0.25, 18.0, 36.0),
@@ -228,42 +261,38 @@ internal sealed partial class ShotToastWin
             Canvas.SetTop(img, -iosPad);
             RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.Linear);
 
-            var whiteVeil = new Rectangle
-            {
-                Width = imgW + 2.0,
-                Height = imgH + 2.0,
-                Fill = Brushes.White,
-                Opacity = 1.0,
-                IsHitTestVisible = false
-            };
-            Canvas.SetLeft(whiteVeil, -1.0);
-            Canvas.SetTop(whiteVeil, -1.0);
+            double shortInner = Math.Min(imgW, imgH);
+            double innerRad = Math.Clamp(shortInner * 0.28, 2.0, 6.0);
+            double outerRad = Math.Min(10.0, innerRad + borderDip + rimPadDip);
 
+            var fx = new BrightenEffect { Amount = 1.0 };
             var innerHost = new Canvas
             {
                 Width = imgW,
                 Height = imgH,
-                Clip = new RectangleGeometry(new Rect(0, 0, imgW, imgH), 6, 6),
+                Background = Brushes.White,
+                Clip = new RectangleGeometry(new Rect(0, 0, imgW, imgH), innerRad, innerRad),
+                Effect = fx,
                 SnapsToDevicePixels = false
             };
             innerHost.Children.Add(img);
-            innerHost.Children.Add(whiteVeil);
 
             var bdrBrush = new SolidColorBrush(Color.FromArgb(98, 0, 0, 0)) { Opacity = 0.0 };
 
             targetA = img;
             targetB = null;
             imgVis = img;
-            veil = whiteVeil;
+            brightenHost = innerHost;
+            brightenFx = fx;
             borderBr = bdrBrush;
 
             return new Border
             {
                 Background = new SolidColorBrush(Color.FromRgb(252, 252, 254)),
                 BorderBrush = bdrBrush,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(3.5),
+                BorderThickness = new Thickness(borderDip),
+                CornerRadius = new CornerRadius(outerRad),
+                Padding = new Thickness(rimPadDip),
                 Cursor = Cursors.Hand,
                 ToolTip = tip,
                 Child = innerHost
@@ -271,14 +300,14 @@ internal sealed partial class ShotToastWin
         }
         else
         {
-            var ib = new ImageBrush(gpuBmp) { Stretch = Stretch.UniformToFill };
+            var ib = new ImageBrush(gpuBmp) { Stretch = Stretch.Fill };
             RenderOptions.SetBitmapScalingMode(ib, BitmapScalingMode.Linear);
+            double photoRad = Math.Clamp(Math.Min(imgW, imgH) * 0.30, 2.0, 5.0);
 
-            // Minimal straight Photo card: pure rounded image + 1px translucent hairline overlay so dark shots don't vanish on dark desktops
             var imgRect = new Rectangle
             {
-                RadiusX = 5,
-                RadiusY = 5,
+                RadiusX = photoRad,
+                RadiusY = photoRad,
                 Fill = ib,
                 SnapsToDevicePixels = false
             };
@@ -288,7 +317,7 @@ internal sealed partial class ShotToastWin
 
             var hairline = new Border
             {
-                CornerRadius = new CornerRadius(5),
+                CornerRadius = new CornerRadius(photoRad),
                 BorderThickness = new Thickness(1),
                 BorderBrush = new SolidColorBrush(Color.FromArgb(76, 140, 148, 160)),
                 IsHitTestVisible = false
@@ -306,83 +335,232 @@ internal sealed partial class ShotToastWin
         }
     }
 
-    // Area-averaged downsampler + mirror gutter baker straight from unmanaged RawBuf (zero ArrayPool / zero 16MB copy!)
-    private static unsafe BitmapSource BuildMirrorPaddedThumbFromPtr(byte* sp, int srcW, int srcH, int srcStride, int innerW, int innerH, int padPx)
+    private static double Sinc(double x)
+    {
+        if (Math.Abs(x) < 1e-8) return 1.0;
+        double px = Math.PI * x;
+        return Math.Sin(px) / px;
+    }
+
+    private static FilterSpan[] BuildLanczos3Spans(int srcLen, int dstLen)
+    {
+        var spans = new FilterSpan[dstLen];
+        double step = srcLen / (double) dstLen;
+        double scale = Math.Max(1.0, step);
+        double support = 3.0 * scale;
+        double invScale = 1.0 / scale;
+
+        for (int i = 0; i < dstLen; i++)
+        {
+            double center = (i + 0.5) * step - 0.5;
+            int left = Math.Max(0, (int) Math.Ceiling(center - support));
+            int right = Math.Min(srcLen - 1, (int) Math.Floor(center + support));
+            if (right < left)
+                left = right = Math.Clamp((int) Math.Round(center), 0, srcLen - 1);
+
+            int cnt = right - left + 1;
+            var w = new float[cnt];
+            double sum = 0.0;
+            for (int k = 0; k < cnt; k++)
+            {
+                double d = ((left + k) - center) * invScale;
+                double wk = Math.Abs(d) < 3.0 ? Sinc(d) * Sinc(d * (1.0 / 3.0)) : 0.0;
+                w[k] = (float) wk;
+                sum += wk;
+            }
+
+            if (Math.Abs(sum) > 1e-8)
+            {
+                float inv = (float) (1.0 / sum);
+                for (int k = 0; k < cnt; k++)
+                    w[k] *= inv;
+            }
+            else
+            {
+                w[0] = 1.0f;
+            }
+
+            spans[i] = new FilterSpan(left, w);
+        }
+
+        return spans;
+    }
+
+    // Separable 2-pass Lanczos-3 downsampler/resampler + mirror gutter baker straight from unmanaged RawBuf
+    private static unsafe BitmapSource BuildMirrorPaddedThumbFromPtr(
+        byte* sp, int srcW, int srcH, int srcStride, int innerW, int innerH, int fitW, int fitH, int padPx)
     {
         srcW = Math.Max(1, srcW);
         srcH = Math.Max(1, srcH);
+        fitW = Math.Clamp(fitW, 1, innerW);
+        fitH = Math.Clamp(fitH, 1, innerH);
 
         int outW = innerW + padPx * 2;
         int outH = innerH + padPx * 2;
         int outStride = outW * 4;
         byte[] dst = new byte[outH * outStride];
 
-        fixed (byte* pDst = dst)
+        var kx = BuildLanczos3Spans(srcW, fitW);
+        var ky = BuildLanczos3Spans(srcH, fitH);
+
+        bool horizFirst = (long) srcH * fitW <= (long) srcW * fitH;
+        int tmpLen = horizFirst ? (srcH * fitW * 3) : (fitH * srcW * 3);
+        float[] tmpBuf = ArrayPool<float>.Shared.Rent(tmpLen);
+
+        try
         {
-            byte* dp = pDst;
-            // Strictly isotropic UniformToFill (stepX == stepY): mathematically impossible to stretch ultra-wide/tall shots!
-            double step = Math.Min(srcW / (double) innerW, srcH / (double) innerH);
-            double visSrcW = innerW * step;
-            double visSrcH = innerH * step;
-            double srcOffX = Math.Max(0.0, (srcW - visSrcW) * 0.5);
-            double srcOffY = srcH > srcW * 2.5 ? 0.0 : Math.Max(0.0, (srcH - visSrcH) * 0.5);
-            int taps = Math.Clamp((int) Math.Ceiling(step * 0.5), 1, 4);
-            int tapCount = taps * taps;
-            double subStep = step / taps;
-
-            Parallel.For(0, innerH, y =>
+            fixed (byte* pDst = dst)
+            fixed (float* pTmpBase = tmpBuf)
             {
-                uint* dRow = (uint*) (dp + (long) (y + padPx) * outStride) + padPx;
-                double y0 = srcOffY + y * step;
+                byte* dp = pDst;
+                float* tp = pTmpBase;
+                int offX = (innerW - fitW) >> 1;
+                int offY = (innerH - fitH) >> 1;
 
-                for (int x = 0; x < innerW; x++)
+                if (fitW < innerW || fitH < innerH)
                 {
-                    double x0 = srcOffX + x * step;
-                    int sb = 0, sg = 0, sr = 0;
-
-                    for (int ty = 0; ty < taps; ty++)
+                    for (int y = 0; y < innerH; y++)
                     {
-                        int sy = Math.Clamp((int) (y0 + (ty + 0.5) * subStep), 0, srcH - 1);
-                        byte* sRow = sp + (long) sy * srcStride;
-                        for (int tx = 0; tx < taps; tx++)
+                        uint* dRow = (uint*) (dp + (long) (y + padPx) * outStride) + padPx;
+                        for (int x = 0; x < innerW; x++)
+                            dRow[x] = 0xFF1E2026u;
+                    }
+                }
+
+                if (horizFirst)
+                {
+                    int tmpRowFloats = fitW * 3;
+                    Parallel.For(0, srcH, y =>
+                    {
+                        byte* sRow = sp + (long) y * srcStride;
+                        float* tRow = tp + (long) y * tmpRowFloats;
+                        for (int x = 0; x < fitW; x++)
                         {
-                            int sx = Math.Clamp((int) (x0 + (tx + 0.5) * subStep), 0, srcW - 1);
-                            int o = sx << 2;
-                            sb += sRow[o];
-                            sg += sRow[o + 1];
-                            sr += sRow[o + 2];
+                            var span = kx[x];
+                            int sIdx = span.Start << 2;
+                            float[] w = span.Weights;
+                            float sb = 0f, sg = 0f, sr = 0f;
+                            for (int k = 0; k < w.Length; k++)
+                            {
+                                float wk = w[k];
+                                sb += sRow[sIdx] * wk;
+                                sg += sRow[sIdx + 1] * wk;
+                                sr += sRow[sIdx + 2] * wk;
+                                sIdx += 4;
+                            }
+                            int o = x * 3;
+                            tRow[o] = Math.Clamp(sb, 0f, 255f);
+                            tRow[o + 1] = Math.Clamp(sg, 0f, 255f);
+                            tRow[o + 2] = Math.Clamp(sr, 0f, 255f);
+                        }
+                    });
+
+                    Parallel.For(0, fitH, y =>
+                    {
+                        uint* dRow = (uint*) (dp + (long) (y + padPx + offY) * outStride) + padPx + offX;
+                        var span = ky[y];
+                        float[] w = span.Weights;
+                        int yStart = span.Start;
+                        for (int x = 0; x < fitW; x++)
+                        {
+                            int xOff = x * 3;
+                            float sb = 0f, sg = 0f, sr = 0f;
+                            for (int k = 0; k < w.Length; k++)
+                            {
+                                float wk = w[k];
+                                float* tRow = tp + (long) (yStart + k) * tmpRowFloats + xOff;
+                                sb += tRow[0] * wk;
+                                sg += tRow[1] * wk;
+                                sr += tRow[2] * wk;
+                            }
+                            uint ib = (uint) Math.Clamp((int) (sb + 0.5f), 0, 255);
+                            uint ig = (uint) Math.Clamp((int) (sg + 0.5f), 0, 255);
+                            uint ir = (uint) Math.Clamp((int) (sr + 0.5f), 0, 255);
+                            dRow[x] = 0xFF000000u | (ir << 16) | (ig << 8) | ib;
+                        }
+                    });
+                }
+                else
+                {
+                    int tmpRowFloats = srcW * 3;
+                    Parallel.For(0, fitH, y =>
+                    {
+                        float* tRow = tp + (long) y * tmpRowFloats;
+                        var span = ky[y];
+                        float[] w = span.Weights;
+                        int yStart = span.Start;
+                        for (int x = 0; x < srcW; x++)
+                        {
+                            int sIdx = x << 2;
+                            float sb = 0f, sg = 0f, sr = 0f;
+                            for (int k = 0; k < w.Length; k++)
+                            {
+                                float wk = w[k];
+                                byte* sRow = sp + (long) (yStart + k) * srcStride + sIdx;
+                                sb += sRow[0] * wk;
+                                sg += sRow[1] * wk;
+                                sr += sRow[2] * wk;
+                            }
+                            int o = x * 3;
+                            tRow[o] = Math.Clamp(sb, 0f, 255f);
+                            tRow[o + 1] = Math.Clamp(sg, 0f, 255f);
+                            tRow[o + 2] = Math.Clamp(sr, 0f, 255f);
+                        }
+                    });
+
+                    Parallel.For(0, fitH, y =>
+                    {
+                        uint* dRow = (uint*) (dp + (long) (y + padPx + offY) * outStride) + padPx + offX;
+                        float* tRow = tp + (long) y * tmpRowFloats;
+                        for (int x = 0; x < fitW; x++)
+                        {
+                            var span = kx[x];
+                            int tIdx = span.Start * 3;
+                            float[] w = span.Weights;
+                            float sb = 0f, sg = 0f, sr = 0f;
+                            for (int k = 0; k < w.Length; k++)
+                            {
+                                float wk = w[k];
+                                sb += tRow[tIdx] * wk;
+                                sg += tRow[tIdx + 1] * wk;
+                                sr += tRow[tIdx + 2] * wk;
+                                tIdx += 3;
+                            }
+                            uint ib = (uint) Math.Clamp((int) (sb + 0.5f), 0, 255);
+                            uint ig = (uint) Math.Clamp((int) (sg + 0.5f), 0, 255);
+                            uint ir = (uint) Math.Clamp((int) (sr + 0.5f), 0, 255);
+                            dRow[x] = 0xFF000000u | (ir << 16) | (ig << 8) | ib;
+                        }
+                    });
+                }
+
+                if (padPx > 0)
+                {
+                    for (int y = padPx; y < padPx + innerH; y++)
+                    {
+                        uint* row = (uint*) (dp + (long) y * outStride);
+                        for (int p = 0; p < padPx; p++)
+                        {
+                            int ml = Math.Min(innerW - 1, padPx - 1 - p);
+                            int mr = Math.Max(0, innerW - 1 - p);
+                            row[p] = row[padPx + ml];
+                            row[padPx + innerW + p] = row[padPx + mr];
                         }
                     }
 
-                    dRow[x] = 0xFF000000u |
-                              ((uint) ((sr + (tapCount >> 1)) / tapCount) << 16) |
-                              ((uint) ((sg + (tapCount >> 1)) / tapCount) << 8) |
-                              (uint) ((sb + (tapCount >> 1)) / tapCount);
-                }
-            });
-
-            if (padPx > 0)
-            {
-                for (int y = padPx; y < padPx + innerH; y++)
-                {
-                    uint* row = (uint*) (dp + (long) y * outStride);
                     for (int p = 0; p < padPx; p++)
                     {
-                        int ml = Math.Min(innerW - 1, padPx - 1 - p);
-                        int mr = Math.Max(0, innerW - 1 - p);
-                        row[p] = row[padPx + ml];
-                        row[padPx + innerW + p] = row[padPx + mr];
+                        int mt = padPx + Math.Min(innerH - 1, padPx - 1 - p);
+                        int mb = padPx + Math.Max(0, innerH - 1 - p);
+                        Buffer.MemoryCopy(dp + (long) mt * outStride, dp + (long) p * outStride, outStride, outStride);
+                        Buffer.MemoryCopy(dp + (long) mb * outStride, dp + (long) (padPx + innerH + p) * outStride, outStride, outStride);
                     }
                 }
-
-                for (int p = 0; p < padPx; p++)
-                {
-                    int mt = padPx + Math.Min(innerH - 1, padPx - 1 - p);
-                    int mb = padPx + Math.Max(0, innerH - 1 - p);
-                    Buffer.MemoryCopy(dp + (long) mt * outStride, dp + (long) p * outStride, outStride, outStride);
-                    Buffer.MemoryCopy(dp + (long) mb * outStride, dp + (long) (padPx + innerH + p) * outStride, outStride, outStride);
-                }
             }
+        }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(tmpBuf);
         }
 
         var wb = BitmapSource.Create(outW, outH, 96, 96, PixelFormats.Pbgra32, null, dst, outStride);

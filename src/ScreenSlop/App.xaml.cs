@@ -330,6 +330,7 @@ public partial class App : Application, INotifyPropertyChanged
         foreach (var ov in _overlayStack) ov.ApplyOverlayTheme(IsDarkTheme);
         foreach (var ov in _idleOverlays) ov.ApplyOverlayTheme(IsDarkTheme);
         ScrollEditWin.ApplyAllThemes(IsDarkTheme);
+        StickerWin.ApplyAllThemes(IsDarkTheme);
     }
 
     public void ApplyLang()
@@ -339,6 +340,7 @@ public partial class App : Application, INotifyPropertyChanged
         foreach (var ov in _overlayStack) ov.ApplyLang();
         foreach (var ov in _idleOverlays) ov.ApplyLang();
         ScrollEditWin.ApplyAllLang();
+        StickerWin.ApplyAllLang();
     }
 
     private static bool IsSystemDark()
@@ -397,6 +399,7 @@ public partial class App : Application, INotifyPropertyChanged
         _overlayStack.Clear();
         while (_idleOverlays.Count > 0) _idleOverlays.Pop().ForceClose();
         ScrollEditWin.CloseAll();
+        StickerWin.CloseAll();
         ShotToastWin.ShutdownPool();
 
         Exporter.WaitPendingJobs(3500);
@@ -461,6 +464,7 @@ public partial class App : Application, INotifyPropertyChanged
             foreach (var idleOv in _idleOverlays)
                 if (idleOv.Hwnd != IntPtr.Zero) excludeSnap.Add(idleOv.Hwnd);
             ShotToastWin.CollectSnapInfo(excludeSnap, null, 0, 0);
+            StickerWin.CollectSnapInfo(excludeSnap, null, 0, 0);
 
             var nextOv = RentOverlay();
             if (nextOv.Hwnd != IntPtr.Zero)
@@ -523,6 +527,7 @@ public partial class App : Application, INotifyPropertyChanged
                 int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
                 int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
                 var priorityRects = new List<PxRect>();
+                StickerWin.CollectSnapInfo(excludeSnap, priorityRects, vx, vy);
                 ShotToastWin.CollectSnapInfo(excludeSnap, priorityRects, vx, vy);
                 for (int i = _overlayStack.Count - 1; i >= 0; i--)
                     _overlayStack[i].CollectSnapTargets(priorityRects);

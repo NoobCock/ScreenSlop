@@ -225,6 +225,10 @@
 
                         <Rectangle x:Name="Sep2" Width="1" Height="18" Margin="5,0" VerticalAlignment="Center" />
 
+                        <Button x:Name="BtPin" Style="{StaticResource TbBtn}" ToolTip="贴为磁贴 (F3)" Margin="0,0,2,0">
+                            <TextBlock x:Name="IcoPin" FontFamily="{StaticResource FluentIcons}" Text="&#xE718;" FontSize="13.5" />
+                        </Button>
+
                         <Button x:Name="BtSaveAs" Style="{StaticResource TbBtn}" ToolTip="另存为 (Ctrl+S)" Margin="0,0,2,0">
                             <TextBlock x:Name="IcoSaveAs" FontFamily="{StaticResource FluentIcons}" Text="&#xE74E;" FontSize="14" />
                         </Button>

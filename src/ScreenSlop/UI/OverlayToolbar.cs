@@ -91,6 +91,7 @@ public partial class OverlayWin
         ShpScroll.Stroke = fg;
         IcoUndo.Foreground = fg;
         IcoRedo.Foreground = fg;
+        IcoPin.Foreground = fg;
         IcoSaveAs.Foreground = fg;
         IcoQuickSave.Foreground = fg;
         IcoCancel.Foreground = fg;
@@ -139,6 +140,7 @@ public partial class OverlayWin
 
         BtUndo.Click += (_, _) => DoUndo();
         BtRedo.Click += (_, _) => DoRedo();
+        BtPin.Click += (_, _) => PinAndClose();
         BtSaveAs.Click += async (_, _) => await SaveAsAndCloseAsync();
         BtQuickSave.Click += async (_, _) => await QuickSaveAndCloseAsync();
         BtCancel.Click += (_, _) => Disengage();
@@ -447,6 +449,7 @@ public partial class OverlayWin
 
         BtUndo.ToolTip = L.S("撤销 (Ctrl+Z)", "Undo (Ctrl+Z)");
         BtRedo.ToolTip = L.S("重做 (Ctrl+Y)", "Redo (Ctrl+Y)");
+        BtPin.ToolTip = L.S("贴为磁贴 (F3)", "Pin as Sticker (F3)");
         BtSaveAs.ToolTip = L.S("另存为 (Ctrl+S)", "Save As (Ctrl+S)");
         BtQuickSave.ToolTip = L.S("快速保存", "Quick Save");
         BtCancel.ToolTip = L.S("取消 (Esc)", "Cancel (Esc)");

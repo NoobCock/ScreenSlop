@@ -1,6 +1,7 @@
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
@@ -27,14 +28,18 @@ internal sealed class ToastItem
     internal DependencyObject? ScaleTargetA;
     internal DependencyObject? ScaleTargetB;
     internal Image? ImgVisual;
+    internal Image? FocusBlendLayer;
+    internal UIElement? BrightenHost;
+    internal BrightenEffect? BrightenFx;
     internal BitmapSource? GpuThumb;
     internal int InnerPxW, InnerPxH, PadPx;
-    internal Rectangle? WhiteVeil;
     internal SolidColorBrush? OuterBorderBrush;
     internal Clock? FocusClock;
 
     internal readonly ScaleTransform AnimSc = new(1, 1);
     internal readonly ScaleTransform DeckSc = new(1, 1);
+    internal readonly ScaleTransform PullSc = new(1, 1);
+    internal readonly RotateTransform PullRot = new(0);
     internal readonly TranslateTransform AnimTr = new();
     internal readonly TranslateTransform DeckTr = new();
 
@@ -44,7 +49,17 @@ internal sealed class ToastItem
     internal bool Landed;
     internal bool Closing;
     internal bool DraggingSwipe;
+    internal MouseButton PressedBtn;
     internal Point SwipeDown;
+
+    internal StickerMesh? PullMesh;
+    internal BitmapSource? PullSourceBmp;
+    internal double GrabU = 0.5;
+    internal double GrabV = 0.5;
+    internal Rect PullOriginDip;
+    internal Point PullLeadOffset;
+    internal bool PullLatchedSticker;
+    internal bool PullReverting;
 
     internal ToastItem(ShotToastWin host, int mode, int anchor, BitmapSource? bmp, PxRect globalSrc, string savedPath, FrameworkElement card)
     {
@@ -83,14 +98,25 @@ internal sealed class ToastItem
         AnimTr.BeginAnimation(TranslateTransform.YProperty, null);
         DeckSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
         DeckSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        PullSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+        PullSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+        PullRot.BeginAnimation(RotateTransform.AngleProperty, null);
         DeckTr.BeginAnimation(TranslateTransform.XProperty, null);
         DeckTr.BeginAnimation(TranslateTransform.YProperty, null);
-        WhiteVeil?.BeginAnimation(UIElement.OpacityProperty, null);
         OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty, null);
         FocusClock?.Controller?.Remove();
         FocusClock = null;
 
         Card.CacheMode = null;
+        if (BrightenHost != null)
+            BrightenHost.Effect = null;
+        BrightenFx = null;
+        if (FocusBlendLayer != null)
+        {
+            FocusBlendLayer.Effect = null;
+            FocusBlendLayer.Source = null;
+            FocusBlendLayer = null;
+        }
         if (ImgVisual != null)
         {
             ImgVisual.Effect = null;
@@ -98,6 +124,12 @@ internal sealed class ToastItem
         }
         if (ScaleTargetA is ImageBrush ib)
             ib.ImageSource = null;
+
+        PullMesh?.AbortImmediate();
+        PullMesh = null;
+        PullSourceBmp = null;
+        PullReverting = false;
+        PullLatchedSticker = false;
 
         Bmp = null;
         GpuThumb = null;

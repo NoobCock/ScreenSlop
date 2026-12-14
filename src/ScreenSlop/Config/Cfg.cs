@@ -6,6 +6,21 @@ using Microsoft.Win32;
 
 namespace ScreenSlop;
 
+public enum ToastAct
+{
+    None = 0,
+    Dismiss = 1,
+    PinSticker = 2,
+    BuiltInEditor = 3,
+    DefaultViewer = 4,
+    ShowInFolder = 5,
+    ExternalProgram = 6,
+    CopyImage = 7,
+    QuickSave = 8,
+    SaveAs = 9
+}
+
+// 0=LeftClick, 1=RightClick, 2=MiddleClick, 3=PullUp, 4=PullDown, 5=PullLeft, 6=PullRight
 public sealed class Cfg
 {
     public Bind HkRegion { get; set; } = new() { Mods = Win32.MOD_CONTROL | Win32.MOD_SHIFT, Vk = 'A' };
@@ -53,9 +68,28 @@ public sealed class Cfg
     public int IosSize { get; set; } = 280;
     public int PhotoPos { get; set; } = 1;
     public int PhotoSize { get; set; } = 300;
-    // 0=DefaultViewer, 1=BuiltInEditor, 2=ShowInFolder, 3=ExternalEditor
+    // Legacy click action kept for config migration (0=DefaultViewer, 1=BuiltInEditor, 2=ShowInFolder, 3=ExternalEditor)
     public int PreviewClickAction { get; set; } = 1;
     public string ExternalEditorPath { get; set; } = "";
+
+    public int GestureSchema { get; set; } = 1;
+    public int GesLeftClick { get; set; } = (int) ToastAct.BuiltInEditor;
+    public int GesRightClick { get; set; } = (int) ToastAct.Dismiss;
+    public int GesMiddleClick { get; set; } = (int) ToastAct.PinSticker;
+    public int GesPullUp { get; set; } = (int) ToastAct.PinSticker;
+    public int GesPullDown { get; set; } = (int) ToastAct.QuickSave;
+    public int GesPullLeft { get; set; } = (int) ToastAct.Dismiss;
+    public int GesPullRight { get; set; } = (int) ToastAct.Dismiss;
+
+    public string ExtLeftClick { get; set; } = "";
+    public string ExtRightClick { get; set; } = "";
+    public string ExtMiddleClick { get; set; } = "";
+    public string ExtPullUp { get; set; } = "";
+    public string ExtPullDown { get; set; } = "";
+    public string ExtPullLeft { get; set; } = "";
+    public string ExtPullRight { get; set; } = "";
+
+    public int StickerBorderSize { get; set; } = 4;
     public bool ExcludeShotAnim { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
     public bool AutoStart { get; set; } = false;
@@ -102,16 +136,104 @@ public sealed class Cfg
         return true;
     }
 
+    public ToastAct GetGestureAct(int idx)
+    {
+        int raw = idx switch
+        {
+            0 => GesLeftClick,
+            1 => GesRightClick,
+            2 => GesMiddleClick,
+            3 => GesPullUp,
+            4 => GesPullDown,
+            5 => GesPullLeft,
+            6 => GesPullRight,
+            _ => 0
+        };
+        return (ToastAct) Math.Clamp(raw, 0, (int) ToastAct.SaveAs);
+    }
+
+    public void SetGestureAct(int idx, ToastAct act)
+    {
+        int v = Math.Clamp((int) act, 0, (int) ToastAct.SaveAs);
+        switch (idx)
+        {
+            case 0: GesLeftClick = v; break;
+            case 1: GesRightClick = v; break;
+            case 2: GesMiddleClick = v; break;
+            case 3: GesPullUp = v; break;
+            case 4: GesPullDown = v; break;
+            case 5: GesPullLeft = v; break;
+            case 6: GesPullRight = v; break;
+        }
+    }
+
+    public string GetGestureExt(int idx) => idx switch
+    {
+        0 => ExtLeftClick,
+        1 => ExtRightClick,
+        2 => ExtMiddleClick,
+        3 => ExtPullUp,
+        4 => ExtPullDown,
+        5 => ExtPullLeft,
+        6 => ExtPullRight,
+        _ => ""
+    };
+
+    public void SetGestureExt(int idx, string path)
+    {
+        string clean = (path ?? "").Trim().Trim('"');
+        switch (idx)
+        {
+            case 0: ExtLeftClick = clean; break;
+            case 1: ExtRightClick = clean; break;
+            case 2: ExtMiddleClick = clean; break;
+            case 3: ExtPullUp = clean; break;
+            case 4: ExtPullDown = clean; break;
+            case 5: ExtPullLeft = clean; break;
+            case 6: ExtPullRight = clean; break;
+        }
+    }
+
+    public bool AnyGestureUses(ToastAct target)
+    {
+        for (int i = 0; i < 7; i++)
+            if (GetGestureAct(i) == target) return true;
+        return false;
+    }
+
+    private bool MigrateGesturesIfNeeded()
+    {
+        if (GestureSchema >= 1) return false;
+        GestureSchema = 1;
+        GesLeftClick = Math.Clamp(PreviewClickAction, 0, 3) switch
+        {
+            0 => (int) ToastAct.DefaultViewer,
+            2 => (int) ToastAct.ShowInFolder,
+            3 => (int) ToastAct.ExternalProgram,
+            _ => (int) ToastAct.BuiltInEditor
+        };
+        if (!string.IsNullOrWhiteSpace(ExternalEditorPath) && string.IsNullOrWhiteSpace(ExtLeftClick))
+            ExtLeftClick = ExternalEditorPath.Trim().Trim('"');
+        return true;
+    }
+
     public static Cfg Load()
     {
         try
         {
             if (File.Exists(FilePath))
             {
-                var c = JsonSerializer.Deserialize<Cfg>(File.ReadAllText(FilePath), JsonOpts);
+                string json = File.ReadAllText(FilePath);
+                var c = JsonSerializer.Deserialize<Cfg>(json, JsonOpts);
                 if (c != null)
                 {
+                    if (!json.Contains("\"GestureSchema\"", StringComparison.Ordinal))
+                        c.GestureSchema = 0;
+                    bool dirty = c.MigrateGesturesIfNeeded();
                     if (c.ClampPreviewSizes(out _))
+                        dirty = true;
+                    c.StickerBorderSize = Math.Clamp(c.StickerBorderSize, 0, 16);
+                    if (dirty)
                         c.Save();
                     return c;
                 }

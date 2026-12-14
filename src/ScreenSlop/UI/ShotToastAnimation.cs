@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -6,6 +7,55 @@ using System.Windows.Media.Animation;
 using System.Windows.Media.Effects;
 
 namespace ScreenSlop;
+
+// Hardware D3D9 ps_2_0 additive + exposure brighten shader (premultiplied RGBA safe for rounded-corner clips):
+//   add  = amount * (0.35 + 0.65 * amount) * a
+//   gain = 1.0 + 1.10 * amount
+//   rgb  = min(a, rgb * gain + add)
+internal sealed class BrightenEffect : ShaderEffect
+{
+    private static readonly PixelShader SharedShader = LoadShader();
+
+    public static readonly DependencyProperty InputProperty =
+        RegisterPixelShaderSamplerProperty(nameof(Input), typeof(BrightenEffect), 0);
+
+    public static readonly DependencyProperty AmountProperty =
+        DependencyProperty.Register(nameof(Amount), typeof(double), typeof(BrightenEffect),
+            new UIPropertyMetadata(0.0, PixelShaderConstantCallback(0)));
+
+    private static PixelShader LoadShader()
+    {
+        byte[] bc = Convert.FromBase64String(
+            "AAL///7/LABDVEFCHAAAAIMAAAAAAv//AgAAABwAAAAAAQAAfAAAAEQAAAACAAAAAQACAEwAAAAAAAAAXAAAAAMAAAABAAIAbAAAAAAAAABh" +
+            "bW91bnQAqwAAAwABAAEAAQAAAAAAAABpbXBsaWNpdElucHV0AKurBAAMAAEAAQABAAAAAAAAAHBzXzJfMABNaWNyb3NvZnQgKFIpIEhMU0wg" +
+            "U2hhZGVyIENvbXBpbGVyIDEwLjEAq1EAAAUBAA+gZmYmPzMzsz7NzIw/AACAPx8AAAIAAACAAAADsB8AAAIAAACQAAgPoEIAAAMAAA+AAADk" +
+            "sAAI5KABAAACAQAPgAEA5KAEAAAEAQAEgAAAAKABAKqAAQD/gAQAAAQBAAGAAAAAoAEAAIABAFWABQAAAwEAAYABAACAAAAAoAUAAAMBAAGA" +
+            "AAD/gAEAAIAEAAAEAAAHgAAA5IABAKqAAQAAgAoAAAMBAAeAAADkgAAA/4ABAAACAQAIgAAA/4ABAAACAAgPgAEA5ID//wAA");
+        var ps = new PixelShader();
+        ps.SetStreamSource(new MemoryStream(bc, writable: false));
+        ps.Freeze();
+        return ps;
+    }
+
+    public BrightenEffect()
+    {
+        PixelShader = SharedShader;
+        UpdateShaderValue(InputProperty);
+        UpdateShaderValue(AmountProperty);
+    }
+
+    public Brush Input
+    {
+        get => (Brush) GetValue(InputProperty);
+        set => SetValue(InputProperty, value);
+    }
+
+    public double Amount
+    {
+        get => (double) GetValue(AmountProperty);
+        set => SetValue(AmountProperty, value);
+    }
+}
 
 internal sealed partial class ShotToastWin
 {
@@ -39,7 +89,6 @@ internal sealed partial class ShotToastWin
 
         var flyDelay = TimeSpan.FromMilliseconds(16);
         var flyDur = TimeSpan.FromMilliseconds(600);
-        var flashLead = TimeSpan.FromMilliseconds(120);
         var emphDecel = Md3DecelEase.Shared;
 
         item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty,
@@ -49,62 +98,31 @@ internal sealed partial class ShotToastWin
         item.AnimTr.BeginAnimation(TranslateTransform.XProperty,
             new DoubleAnimation(startCx - endCx, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel });
         var flyY = new DoubleAnimation(startCy - endCy, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel };
-        flyY.Completed += (_, _) => OnItemLanded(item, 2900, promoteHighQualityNow: false);
+        flyY.Completed += (_, _) =>
+        {
+            if (item.Closing) return;
+            // Drop 1.0x BitmapCache at landing so final resting thumbnail sits directly on live 1:1 device pixels
+            item.Card.CacheMode = null;
+            OnItemLanded(item, 2900, promoteHighQualityNow: false);
+        };
         item.AnimTr.BeginAnimation(TranslateTransform.YProperty, flyY);
 
         item.OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty,
             new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(420))
             {
-                BeginTime = TimeSpan.FromMilliseconds(140),
+                BeginTime = TimeSpan.FromMilliseconds(120),
                 EasingFunction = emphDecel
             });
 
-        // Reveal the blurred thumbnail just before landing, then bring it into focus.
-        if (item.WhiteVeil != null)
-        {
-            var holdWhite = new DoubleAnimation(1.0, 0.96, flyDelay + flyDur - flashLead);
-            holdWhite.Completed += (_, _) =>
-            {
-                if (item.Closing) return;
-
-                item.Card.CacheMode = null;
-
-                if (item.ImgVisual != null)
-                {
-                    if (item.ImgVisual.Source == null && item.ThumbTask != null)
-                    {
-                        try
-                        {
-                            item.GpuThumb ??= item.ThumbTask.GetAwaiter().GetResult();
-                            item.ImgVisual.Source = item.GpuThumb;
-                        }
-                        catch { }
-                    }
-                    item.ImgVisual.Visibility = Visibility.Visible;
-                }
-
-                StartFocus(item, TimeSpan.FromMilliseconds(100));
-
-                var fadeWhite = new DoubleAnimation(0.96, 0.0, TimeSpan.FromMilliseconds(630))
-                {
-                    EasingFunction = emphDecel
-                };
-                fadeWhite.Completed += (_, _) =>
-                {
-                    if (item.WhiteVeil != null)
-                        item.WhiteVeil.Visibility = Visibility.Collapsed;
-                };
-                item.WhiteVeil.BeginAnimation(UIElement.OpacityProperty, fadeWhite);
-            };
-            item.WhiteVeil.BeginAnimation(UIElement.OpacityProperty, holdWhite);
-        }
+        // Synchronized continuous deceleration of additive flash brighten + Gaussian blur (no flat-hold kink)
+        StartExposureAndFocus(item, TimeSpan.FromMilliseconds(65), TimeSpan.FromMilliseconds(780));
     }
 
-    private static void StartFocus(ToastItem item, TimeSpan delay)
+    private static void StartExposureAndFocus(ToastItem item, TimeSpan lead, TimeSpan duration)
     {
         if (item.ImgVisual is not { Parent: Canvas host, Effect: BlurEffect blur } img) return;
 
-        // WPF truncates Gaussian radii to integers. Blend adjacent kernels on the same thumbnail.
+        // WPF truncates Gaussian radii to integers; blend adjacent integer kernels for sub-pixel smooth focus roll-off
         double start = Math.Floor(blur.Radius);
         var next = blur.Clone();
         var layer = new Image
@@ -115,54 +133,68 @@ internal sealed partial class ShotToastWin
             Stretch = img.Stretch,
             Effect = next,
             Opacity = 0,
+            SnapsToDevicePixels = false,
             IsHitTestVisible = false
         };
+        RenderOptions.SetBitmapScalingMode(layer, BitmapScalingMode.Linear);
         Canvas.SetLeft(layer, Canvas.GetLeft(img));
         Canvas.SetTop(layer, Canvas.GetTop(img));
         host.Children.Insert(host.Children.IndexOf(img) + 1, layer);
+        item.FocusBlendLayer = layer;
 
-        var focus = new ParallelTimeline(delay, TimeSpan.FromMilliseconds(660))
-        {
-            AccelerationRatio = 0.70,
-            DecelerationRatio = 0.20
-        };
-        focus.CurrentTimeInvalidated += (sender, _) =>
+        var timeline = new ParallelTimeline(lead, duration);
+        timeline.CurrentTimeInvalidated += (sender, _) =>
         {
             if (sender is not Clock { CurrentProgress: double t } || item.Closing) return;
-            // Spend more time on small radii, where a single step brings text into focus.
-            double radius = start * (1.0 - t) / (1.0 + start * t / 1.65);
+
+            double rem = Math.Clamp(1.0 - t, 0.0, 1.0);
+
+            // Pure continuous deceleration for both additive brighten and Gaussian blur on the exact same clock
+            if (item.BrightenFx != null)
+                item.BrightenFx.Amount = Math.Pow(rem, 2.4);
+
+            double radius = start * rem * rem * rem;
             if (radius > 2.0)
             {
                 double lo = Math.Floor(radius);
                 if (blur.Radius != lo)
                 {
                     blur.Radius = lo;
-                    next.Radius = lo + 1;
+                    next.Radius = lo + 1.0;
                 }
                 layer.Opacity = radius - lo;
             }
             else
             {
-                // Finish on the unfiltered thumbnail so removing the effect cannot change sharpness.
+                // Finish on the unfiltered thumbnail so detaching Effect at t=1 causes zero sharpness pop
                 if (layer.Effect != null)
                 {
                     blur.Radius = 2.0;
                     layer.Effect = null;
                     RenderOptions.SetBitmapScalingMode(layer, BitmapScalingMode.HighQuality);
                 }
-                layer.Opacity = 1.0 - radius / 2.0;
+                layer.Opacity = 1.0 - radius * 0.5;
             }
         };
-        focus.RemoveRequested += (_, _) => host.Children.Remove(layer);
-        focus.Completed += (_, _) =>
+        timeline.RemoveRequested += (_, _) =>
+        {
+            host.Children.Remove(layer);
+            if (ReferenceEquals(item.FocusBlendLayer, layer))
+                item.FocusBlendLayer = null;
+        };
+        timeline.Completed += (_, _) =>
         {
             if (item.Closing) return;
             host.Children.Remove(layer);
+            item.FocusBlendLayer = null;
             img.Effect = null;
+            if (item.BrightenHost != null)
+                item.BrightenHost.Effect = null;
+            item.BrightenFx = null;
             item.FocusClock = null;
             PromoteHighQualityScaling(item);
         };
-        item.FocusClock = focus.CreateClock();
+        item.FocusClock = timeline.CreateClock();
     }
 
     private void StartPhotoAnim(ToastItem item, double u, bool wasEmpty)
@@ -229,7 +261,8 @@ internal sealed partial class ShotToastWin
             }
             else
             {
-                bool tempCache = it.Landed && !it.Closing && it.Card.CacheMode == null && it.ImgVisual?.Effect == null;
+                bool tempCache = it.Landed && !it.Closing && it.Card.CacheMode == null &&
+                                 it.ImgVisual?.Effect == null && it.BrightenHost?.Effect == null;
                 if (tempCache) it.Card.CacheMode = Subpx.LayerCache;
                 it.DeckSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(sc, dur) { EasingFunction = ease });
                 it.DeckSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(sc, dur) { EasingFunction = ease });
@@ -274,7 +307,7 @@ internal sealed partial class ShotToastWin
         ArmItemDwell(item, dwellMs);
     }
 
-    private void BeginDismissItem(ToastItem item, bool fast, int swipeDirX = 0)
+    private void BeginDismissItem(ToastItem item, bool fast, int swipeDirX = 0, int swipeDirY = 0)
     {
         if (item.Closing) return;
         item.Closing = true;
@@ -286,14 +319,40 @@ internal sealed partial class ShotToastWin
 
         var dur = TimeSpan.FromMilliseconds(fast ? 170 : 260);
         double u = item.UnitScale;
-        if (item.ImgVisual?.Effect == null)
+        if (item.ImgVisual?.Effect == null && item.BrightenHost?.Effect == null)
             item.Card.CacheMode = Subpx.LayerCache;
+
+        if (swipeDirY != 0)
+        {
+            var ease = Md3AccelEase.Shared;
+            double outY = swipeDirY < 0
+                ? -(item.BaseY + item.EffH + 40 * u)
+                : (_root.Height - item.BaseY + 40 * u);
+            var slideY = new DoubleAnimation(outY, dur) { EasingFunction = ease };
+            slideY.Completed += (_, _) => RemoveItemImmediate(item);
+            item.AnimTr.BeginAnimation(TranslateTransform.YProperty, slideY);
+            item.Card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
+            return;
+        }
+
+        if (swipeDirX != 0)
+        {
+            var ease = Md3AccelEase.Shared;
+            double outX = swipeDirX > 0
+                ? (_root.Width - item.BaseX + 40 * u)
+                : -(item.BaseX + item.EffW + 40 * u);
+            var slideX = new DoubleAnimation(outX, dur) { EasingFunction = ease };
+            slideX.Completed += (_, _) => RemoveItemImmediate(item);
+            item.AnimTr.BeginAnimation(TranslateTransform.XProperty, slideX);
+            item.Card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
+            return;
+        }
 
         if (item.Mode == 1)
         {
             // Official MD3 Emphasized Accelerate for iOS card exit
             var ease = Md3AccelEase.Shared;
-            if (item.Anchor is 4 or 5 && swipeDirX == 0)
+            if (item.Anchor is 4 or 5)
             {
                 double outY = item.Anchor == 5 ? -(item.BaseY + item.EffH + 36 * u) : (_root.Height - item.BaseY + 36 * u);
                 var slideY = new DoubleAnimation(outY, dur) { EasingFunction = ease };
@@ -302,7 +361,7 @@ internal sealed partial class ShotToastWin
             }
             else
             {
-                bool goRight = swipeDirX > 0 || (swipeDirX == 0 && item.Anchor is 1 or 3);
+                bool goRight = item.Anchor is 1 or 3;
                 double outX = goRight
                     ? (_root.Width - item.BaseX + 40 * u)
                     : -(item.BaseX + item.EffW + 40 * u);

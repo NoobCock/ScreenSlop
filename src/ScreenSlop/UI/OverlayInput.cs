@@ -365,6 +365,13 @@ public partial class OverlayWin
         if (HandlePropNumKeyDown(e, k, shift))
             return;
 
+        if (k == Key.F3 && !altOrWin && !ctrl && _hasSel && !_pickingScrollPt)
+        {
+            PinAndClose();
+            e.Handled = true;
+            return;
+        }
+
         // block Alt/Win chords & repeated screenshot hotkeys cleanly
         if (altOrWin || k is Key.Snapshot or (>= Key.F1 and <= Key.F24))
         {

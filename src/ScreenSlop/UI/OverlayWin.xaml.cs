@@ -475,6 +475,19 @@ public partial class OverlayWin : Window
         Disengage();
     }
 
+    private void PinAndClose()
+    {
+        if (_shot == null || !_hasSel || _sel.Empty) return;
+        CommitInlineText();
+        var bmp = Exporter.RenderIndependentBitmap(_shot, _sel, _items);
+        var globalRc = new PxRect(_shot.Vx + _sel.X, _shot.Vy + _sel.Y, _sel.W, _sel.H);
+        var meta = _shot.BuildMeta(_sel.W, _sel.H, _sel, _selHwnd);
+        HideImmediate();
+        Sfx.Play(App.Inst.Config.SfxDone);
+        StickerWin.Spawn(bmp, globalRc, new Vector(0, -1), fromToast: false, meta: meta);
+        Disengage();
+    }
+
     private async Task QuickSaveAndCloseAsync()
     {
         if (_shot == null || !_hasSel || _sel.Empty) return;

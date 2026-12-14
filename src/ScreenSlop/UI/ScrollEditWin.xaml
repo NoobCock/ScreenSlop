@@ -169,6 +169,10 @@
 
                 <!-- 右侧输出动作 -->
                 <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="BtPin" Style="{StaticResource EdBtn}" Margin="0,0,2,0">
+                        <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE718;" FontSize="13.5" />
+                    </Button>
+
                     <Button x:Name="BtCopyOnly" Style="{StaticResource EdBtn}" Margin="0,0,2,0">
                         <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8C8;" FontSize="14" />
                     </Button>
