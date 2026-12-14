@@ -56,6 +56,7 @@ public sealed class Cfg
     // 0=DefaultViewer, 1=BuiltInEditor, 2=ShowInFolder, 3=ExternalEditor
     public int PreviewClickAction { get; set; } = 1;
     public string ExternalEditorPath { get; set; } = "";
+    public bool ExcludeShotAnim { get; set; } = true;
     public bool StartMinimized { get; set; } = false;
     public bool AutoStart { get; set; } = false;
     public bool NotifyOnSave { get; set; } = false;

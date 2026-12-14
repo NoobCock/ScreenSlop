@@ -229,7 +229,7 @@ internal sealed class ShotToastWin
 
     public static void CollectSnapInfo(HashSet<IntPtr> excludeHwnds, List<PxRect>? priorityLocalRects, int vx, int vy)
     {
-        bool includeCards = !App.Inst.Config.ExcludeSelf;
+        bool includeCards = !App.Inst.Config.ExcludeShotAnim;
         foreach (var h in Hosts.Values)
         {
             if (h._hwnd != IntPtr.Zero)
@@ -375,7 +375,7 @@ internal sealed class ShotToastWin
         var margins = new Win32.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
         Win32.DwmExtendFrameIntoClientArea(_hwnd, ref margins);
 
-        Win32.SetExcludeFromCapture(_hwnd, App.Inst.Config.ExcludeSelf);
+        Win32.SetExcludeFromCapture(_hwnd, App.Inst.Config.ExcludeShotAnim);
         Win32.SetCloak(_hwnd, true);
         Win32.SetWindowPos(_hwnd, Win32.HWND_TOPMOST, initX, initY, initW, initH,
             Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
@@ -513,28 +513,34 @@ internal sealed class ShotToastWin
         int anchor = Math.Clamp(mode == 1 ? cfg.IosPos : cfg.PhotoPos, 0, 5);
         int longEdgePx = Math.Clamp(mode == 1 ? cfg.IosSize : cfg.PhotoSize, minPreviewPx, maxPreviewPx);
 
-        double outerLongLocal = Math.Max(mode == 1 ? 61.0 : 52.0, longEdgePx / Math.Max(0.5, monScale));
+        double safeScale = Math.Max(0.5, monScale);
+        double outerLongLocal = Math.Max(mode == 1 ? 61.0 : 52.0, longEdgePx / safeScale);
         double frameLocal = mode == 1 ? 9.0 : 0.0;
         double imgLongLocal = Math.Max(52.0, outerLongLocal - frameLocal);
 
-        double aspect = Math.Clamp(srcW / (double) Math.Max(1, srcH), 0.35, 3.0);
+        double realAspect = srcW / (double) Math.Max(1, srcH);
+        double cardAspect = Math.Clamp(realAspect, 0.30, 3.6);
         double imgW, imgH;
-        if (aspect >= 1.0)
+        if (cardAspect >= 1.0)
         {
             imgW = imgLongLocal;
-            imgH = Math.Max(44.0, Math.Round(imgLongLocal / aspect, 1));
+            imgH = Math.Max(28.0, Math.Round(imgLongLocal / cardAspect, 1));
         }
         else
         {
             imgH = imgLongLocal;
-            imgW = Math.Max(44.0, Math.Round(imgLongLocal * aspect, 1));
+            imgW = Math.Max(28.0, Math.Round(imgLongLocal * cardAspect, 1));
         }
 
         bool hasFile = expectSavedFile || (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath));
-        int innerPxW = Math.Max(16, (int) Math.Round(imgW * monScale));
-        int innerPxH = Math.Max(16, (int) Math.Round(imgH * monScale));
-        const double iosPad = 30.0;
-        int padPx = mode == 1 ? Math.Max(16, (int) Math.Ceiling(iosPad * monScale)) : 0;
+        int innerPxW = Math.Max(16, (int) Math.Round(imgW * safeScale));
+        int innerPxH = Math.Max(16, (int) Math.Round(imgH * safeScale));
+        int padPx = mode == 1 ? Math.Max(16, (int) Math.Ceiling(30.0 * safeScale)) : 0;
+
+        // Derive DIP sizes back from exact integer pixel dims so Image Stretch.Fill is 1:1 with zero rounding distortion
+        imgW = innerPxW / safeScale;
+        imgH = innerPxH / safeScale;
+        double iosPad = padPx / safeScale;
 
         // Only allocate a 16-33MB full-res BitmapSource if the toast actually needs unsaved / lossless-edit pixels on click
         BitmapSource? fullBmp = null;
@@ -796,31 +802,33 @@ internal sealed class ShotToastWin
         fixed (byte* pDst = dst)
         {
             byte* dp = pDst;
-            double sxStep = srcW / (double) innerW;
-            double syStep = srcH / (double) innerH;
-            int tapsX = Math.Clamp((int) Math.Ceiling(sxStep * 0.5), 1, 4);
-            int tapsY = Math.Clamp((int) Math.Ceiling(syStep * 0.5), 1, 4);
-            int tapCount = tapsX * tapsY;
+            // Strictly isotropic UniformToFill (stepX == stepY): mathematically impossible to stretch ultra-wide/tall shots!
+            double step = Math.Min(srcW / (double) innerW, srcH / (double) innerH);
+            double visSrcW = innerW * step;
+            double visSrcH = innerH * step;
+            double srcOffX = Math.Max(0.0, (srcW - visSrcW) * 0.5);
+            double srcOffY = srcH > srcW * 2.5 ? 0.0 : Math.Max(0.0, (srcH - visSrcH) * 0.5);
+            int taps = Math.Clamp((int) Math.Ceiling(step * 0.5), 1, 4);
+            int tapCount = taps * taps;
+            double subStep = step / taps;
 
             Parallel.For(0, innerH, y =>
             {
                 uint* dRow = (uint*) (dp + (long) (y + padPx) * outStride) + padPx;
-                double y0 = y * syStep;
-                double ySub = syStep / tapsY;
+                double y0 = srcOffY + y * step;
 
                 for (int x = 0; x < innerW; x++)
                 {
-                    double x0 = x * sxStep;
-                    double xSub = sxStep / tapsX;
+                    double x0 = srcOffX + x * step;
                     int sb = 0, sg = 0, sr = 0;
 
-                    for (int ty = 0; ty < tapsY; ty++)
+                    for (int ty = 0; ty < taps; ty++)
                     {
-                        int sy = Math.Clamp((int) (y0 + (ty + 0.5) * ySub), 0, srcH - 1);
+                        int sy = Math.Clamp((int) (y0 + (ty + 0.5) * subStep), 0, srcH - 1);
                         byte* sRow = sp + (long) sy * srcStride;
-                        for (int tx = 0; tx < tapsX; tx++)
+                        for (int tx = 0; tx < taps; tx++)
                         {
-                            int sx = Math.Clamp((int) (x0 + (tx + 0.5) * xSub), 0, srcW - 1);
+                            int sx = Math.Clamp((int) (x0 + (tx + 0.5) * subStep), 0, srcW - 1);
                             int o = sx << 2;
                             sb += sRow[o];
                             sg += sRow[o + 1];
@@ -866,13 +874,15 @@ internal sealed class ShotToastWin
 
     private void StartIosAnim(ToastItem item, Win32.MONITORINFO mi, double ws, bool wasEmpty)
     {
+        double monW = Math.Max(16, mi.rcMonitor.W / ws);
+        double monH = Math.Max(16, mi.rcMonitor.H / ws);
         double srcX = (item.GlobalSrc.X - mi.rcMonitor.Left) / ws;
         double srcY = (item.GlobalSrc.Y - mi.rcMonitor.Top) / ws;
-        double srcW = Math.Max(16, item.GlobalSrc.W / ws);
-        double srcH = Math.Max(16, item.GlobalSrc.H / ws);
+        double srcW = Math.Clamp(item.GlobalSrc.W / ws, 16, monW);
+        double srcH = Math.Clamp(item.GlobalSrc.H / ws, 16, monH);
 
-        double startCx = srcX + srcW * 0.5;
-        double startCy = srcY + srcH * 0.5;
+        double startCx = Math.Clamp(srcX + srcW * 0.5, 0, monW);
+        double startCy = Math.Clamp(srcY + srcH * 0.5, 0, monH);
         double endCx = item.BaseX + item.EffW * 0.5;
         double endCy = item.BaseY + item.EffH * 0.5;
 

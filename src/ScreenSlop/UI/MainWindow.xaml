@@ -899,6 +899,16 @@
                                                 <Button x:Name="BtnPickExtEditor" Grid.Column="2" Content="浏览..." Height="32" Margin="6,0,0,0" Padding="12,0" />
                                             </Grid>
                                         </Border>
+
+                                        <Grid Margin="30,10,0,2">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock x:Name="LblExcludeShotAnim" Text="截屏时隐藏完成动画预览" FontSize="13.5"
+                                                       Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+                                            <CheckBox x:Name="SwExcludeShotAnim" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+                                        </Grid>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

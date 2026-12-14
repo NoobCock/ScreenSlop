@@ -258,7 +258,7 @@ public partial class MainWindow : Window
         LblFullScope.Text = L.S("全屏截屏覆盖范围", "Fullscreen Scope");
         ItmScopeCur.Content = L.S("鼠标所在显示器", "Cursor monitor");
         ItmScopeAll.Content = L.S("全部显示器画面", "All monitors");
-        LblExcludeSelf.Text = L.S("使软件界面在截屏中不可见", "Exclude App UI from Captures");
+        LblExcludeSelf.Text = L.S("使软件界面在截屏中不可见", "Hide App UI from Captures");
         LblCapCursor.Text = L.S("捕获鼠标指针", "Capture Mouse Cursor");
 
         ApplyAnnotLang();
@@ -329,6 +329,7 @@ public partial class MainWindow : Window
         ItmClickExternal.Content = L.S("使用外置图片编辑器", "External Image Editor");
         LblExtEditor.Text = L.S("外置编辑器程序", "External Editor");
         BtnPickExtEditor.Content = L.S("浏览...", "Browse...");
+        LblExcludeShotAnim.Text = L.S("截屏时隐藏完成动画预览", "Exclude Capture Animation from Captures");
         LblStartMin.Text = L.S("启动时最小化到系统托盘", "Start Minimized to System Tray");
         LblAutoStart.Text = L.S("开机自动启动", "Launch at Windows Startup");
 
@@ -398,6 +399,7 @@ public partial class MainWindow : Window
         CmbShotAnim.SelectedIndex = Math.Clamp(c.ShotAnim, 0, 2);
         CmbPreviewClick.SelectedIndex = Math.Clamp(c.PreviewClickAction, 0, 3);
         TxtExtEditor.Text = c.ExternalEditorPath;
+        SwExcludeShotAnim.IsChecked = c.ExcludeShotAnim;
         SyncShotAnimSubUi();
         RefreshPathPreview();
         SwStartMin.IsChecked = c.StartMinimized;
@@ -554,6 +556,11 @@ public partial class MainWindow : Window
         };
 
         BtnPickExtEditor.Click += (_, _) => PickExternalEditor();
+        SwExcludeShotAnim.Click += (_, _) => SaveUi(c =>
+        {
+            c.ExcludeShotAnim = SwExcludeShotAnim.IsChecked == true;
+            App.Inst.ApplyShotAnimExclusion();
+        });
 
         CmbSfxShutter.SelectionChanged += (_, _) =>
         {
@@ -846,6 +853,7 @@ public partial class MainWindow : Window
             TxtShotSize.Text = sz.ToString(CultureInfo.InvariantCulture);
             CmbPreviewClick.SelectedIndex = clickAct;
             TxtExtEditor.Text = c.ExternalEditorPath;
+            SwExcludeShotAnim.IsChecked = c.ExcludeShotAnim;
             _syncingShotOpts = false;
         }
 

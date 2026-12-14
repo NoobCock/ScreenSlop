@@ -37,7 +37,7 @@ public partial class MainWindow
             "区域截屏 截取全屏 当前窗口 region fullscreen active window capture",
             "面板触发截屏延迟 倒计时 延时 delay timer countdown",
             "全屏截屏覆盖范围 多屏 显示器 屏幕 scope monitor display multi",
-            "使软件界面在截屏中不可见 隐藏 自身 排除 套娃 exclude hide self invisible capture",
+            "使软件界面在截屏中不可见 隐藏 自身 排除 hide app ui exclude self invisible capture",
             "捕获鼠标指针 光标 箭头 鼠标 cursor mouse pointer arrow capture"
         ],
         // Page 1: Annotations
@@ -70,7 +70,7 @@ public partial class MainWindow
             "应用主题 深色 浅色 暗黑 夜间 模式 theme dark light mode",
             "主面板界面动画 过渡 特效 panel ui animation transition",
             "截屏界面动画 吸附 工具栏 overlay snap animation",
-            "截屏完成动画模式 弹出目标位置 预览卡片尺寸 大小 点击预览卡片动作 默认查看器 内置编辑器 文件夹 外置编辑器 ios photo none toast preview card position size click viewer external editor",
+            "截屏完成动画模式 弹出目标位置 预览卡片尺寸 大小 点击预览卡片动作 默认查看器 内置编辑器 文件夹 外置编辑器 截屏时隐藏完成动画预览 排除 ios photo none toast preview card position size click viewer external editor exclude capture animation",
             "启动时最小化到系统托盘 后台 tray minimize background",
             "开机自动启动 自启 startup boot autostart launch"
         ]

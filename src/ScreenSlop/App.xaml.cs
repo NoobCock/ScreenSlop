@@ -247,7 +247,6 @@ public partial class App : Application, INotifyPropertyChanged
         if (MainWin != null && MainWin.Hwnd != IntPtr.Zero)
             Win32.SetExcludeFromCapture(MainWin.Hwnd, ex);
 
-        ShotToastWin.SyncCaptureAffinity(ex);
         ScrollEditWin.SyncAllCaptureAffinity(ex);
 
         foreach (IntPtr ph in _openPopupHwnds.ToArray())
@@ -258,6 +257,9 @@ public partial class App : Application, INotifyPropertyChanged
                 _openPopupHwnds.Remove(ph);
         }
     }
+
+    public void ApplyShotAnimExclusion()
+        => ShotToastWin.SyncCaptureAffinity(Config.ExcludeShotAnim);
 
     private readonly ConditionalWeakTable<Popup, object> _wiredPopups = new();
     private static readonly object PopupSentinel = new();
