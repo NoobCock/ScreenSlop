@@ -45,7 +45,7 @@ public partial class ScrollEditWin
         _isDark = dark;
         SyncDwmTitlebar(dark);
         RefreshToolVisuals();
-        BuildColorSwatches();
+        BuildColorSwatches(animate: false);
     }
 
     public void ApplyLang()
@@ -151,7 +151,7 @@ public partial class ScrollEditWin
         WireSliderBox(SldMosBlock, TxtMosBlock, MosBlockSnaps, 1.1, 2, 128, () => _mosBlock, ApplyMosBlock);
 
         SyncPropInputs();
-        BuildColorSwatches();
+        BuildColorSwatches(animate: false);
         SyncUndoButtons();
     }
 
@@ -570,27 +570,20 @@ public partial class ScrollEditWin
         }
     }
 
-    private void BuildColorSwatches()
+    private void BuildColorSwatches(bool animate = true)
     {
-        PnlColors.Children.Clear();
-        var accent = _isDark ? DarkAccentFg : LightAccentFg;
-        var subtleBd = Frozen(Color.FromArgb(100, 128, 128, 128));
-
-        foreach (var col in Palette)
-        {
-            var c = col;
-            bool sel = c == _curColor;
-            var sw = new Border
-            {
-                Width = 20, Height = 20,
-                Margin = new Thickness(0, 0, 5, 0),
-                CornerRadius = new CornerRadius(4),
-                Background = Frozen(c),
-                BorderBrush = sel ? accent : subtleBd,
-                BorderThickness = new Thickness(sel ? 2.2 : 1),
-                Cursor = Cursors.Hand
-            };
-            sw.MouseLeftButtonDown += (_, ev) =>
+        Color accent = _isDark ? Color.FromRgb(76, 194, 255) : Color.FromRgb(0, 120, 212);
+        ColorSwatches.Sync(
+            PnlColors,
+            Palette,
+            _curColor,
+            accent,
+            Color.FromArgb(100, 128, 128, 128),
+            size: 20,
+            cornerRadius: 4,
+            itemMargin: new Thickness(0, 0, 5, 0),
+            canAnimate: () => IsLoaded && IsVisible && PropWrap.Visibility == Visibility.Visible && (App.TryInst?.Config.AnimUi ?? true),
+            onPick: c =>
             {
                 _curColor = c;
                 if (_active != null && _active.HasColor)
@@ -602,11 +595,8 @@ public partial class ScrollEditWin
                 if (InlineTxt.Visibility == Visibility.Visible)
                     InlineTxt.Foreground = Frozen(c);
                 if (IsNumBoxFocused()) Focus();
-                BuildColorSwatches();
-                ev.Handled = true;
-            };
-            PnlColors.Children.Add(sw);
-        }
+            },
+            animate: animate);
     }
 
     private void SyncFromActive(AnnItem item)

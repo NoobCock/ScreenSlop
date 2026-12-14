@@ -29,6 +29,7 @@ public partial class MainWindow
     private bool _suppressSearchEvt;
     private bool _suppressNavCheck;
     private int _searchBarTok;
+    private int _searchFocusTok;
 
     private void InitSearch()
     {
@@ -48,11 +49,11 @@ public partial class MainWindow
         BtnCloseSearch.Click += (_, _) => CloseSearch(animate: IsLoaded && App.Inst.Config.AnimUi);
 
         TxtSearch.TextChanged += OnSearchTextChanged;
-        TxtSearch.GotKeyboardFocus += (_, _) => SearchBarCard.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
+        TxtSearch.GotKeyboardFocus += (_, _) => AnimateSearchBarFocus(focused: true);
         TxtSearch.LostKeyboardFocus += (_, _) =>
         {
             if (_searchOpen)
-                SearchBarCard.SetResourceReference(Border.BorderBrushProperty, "CardStrokeColorDefaultBrush");
+                AnimateSearchBarFocus(focused: false);
         };
         TxtSearch.PreviewKeyDown += OnSearchBoxKeyDown;
 
@@ -82,6 +83,40 @@ public partial class MainWindow
 
     private double TargetSearchWidth(bool navCollapsed)
         => navCollapsed ? SearchExpandedFloatW : SearchExpandedRailW;
+
+    private void AnimateSearchBarFocus(bool focused)
+    {
+        int tok = ++_searchFocusTok;
+        string targetKey = focused ? "AccentFillColorDefaultBrush" : "CardStrokeColorDefaultBrush";
+        if (!IsLoaded || !App.Inst.Config.AnimUi)
+        {
+            SearchBarCard.SetResourceReference(Border.BorderBrushProperty, targetKey);
+            return;
+        }
+
+        Color toCol = TryFindResource(targetKey) is SolidColorBrush tb
+            ? tb.Color
+            : (focused ? Color.FromRgb(76, 194, 255) : Color.FromArgb(24, 255, 255, 255));
+        Color fromCol = SearchBarCard.BorderBrush is SolidColorBrush cur
+            ? cur.Color
+            : (TryFindResource(focused ? "CardStrokeColorDefaultBrush" : "AccentFillColorDefaultBrush") is SolidColorBrush fb
+                ? fb.Color
+                : Color.FromArgb(24, 255, 255, 255));
+
+        var live = new SolidColorBrush(fromCol);
+        SearchBarCard.BorderBrush = live;
+
+        var anim = new ColorAnimation(toCol, TimeSpan.FromMilliseconds(focused ? 190 : 180))
+        {
+            EasingFunction = Md3DecelEase.Shared
+        };
+        anim.Completed += (_, _) =>
+        {
+            if (_searchFocusTok == tok)
+                SearchBarCard.SetResourceReference(Border.BorderBrushProperty, targetKey);
+        };
+        live.BeginAnimation(SolidColorBrush.ColorProperty, anim);
+    }
 
     private void SyncSearchBarWidthOnCollapse(bool collapsed, bool animate)
     {

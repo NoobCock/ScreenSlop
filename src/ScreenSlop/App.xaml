@@ -190,10 +190,190 @@
             <Setter Property="Margin" Value="0,0,0,6" />
         </Style>
 
+        <Style x:Key="InlineAnnotBox" TargetType="TextBox">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="CaretBrush" Value="{Binding Foreground, RelativeSource={RelativeSource Self}}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource TextControlSelectionHighlightColor}" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Border Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="4">
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Margin="{TemplateBinding Padding}"
+                                          Focusable="False"
+                                          HorizontalScrollBarVisibility="Hidden"
+                                          VerticalScrollBarVisibility="Hidden" />
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style TargetType="TextBox">
+            <Setter Property="OverridesDefaultStyle" Value="True" />
+            <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="ContextMenu" Value="{DynamicResource DefaultControlContextMenu}" />
+            <Setter Property="Foreground" Value="{DynamicResource TextControlForeground}" />
+            <Setter Property="CaretBrush" Value="{DynamicResource TextControlForeground}" />
+            <Setter Property="SelectionBrush" Value="{DynamicResource TextControlSelectionHighlightColor}" />
+            <Setter Property="Background" Value="{DynamicResource TextControlBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource TextControlElevationBorderBrush}" />
+            <Setter Property="BorderThickness" Value="{DynamicResource TextControlBorderThemeThickness}" />
+            <Setter Property="Border.CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
+            <Setter Property="MinHeight" Value="{DynamicResource TextControlThemeMinHeight}" />
+            <Setter Property="MinWidth" Value="{DynamicResource TextControlThemeMinWidth}" />
+            <Setter Property="Padding" Value="{DynamicResource TextControlThemePadding}" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="VerticalContentAlignment" Value="Top" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Hidden" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Hidden" />
+            <Setter Property="ScrollViewer.PanningMode" Value="VerticalFirst" />
+            <Setter Property="Stylus.IsFlicksEnabled" Value="False" />
+            <Setter Property="AllowDrop" Value="True" />
+            <Setter Property="Cursor" Value="IBeam" />
+            <Setter Property="local:FluentInput.Track" Value="True" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="TextBox">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+
+                            <Border x:Name="PART_BaseBd"
+                                    Grid.ColumnSpan="2"
+                                    MinHeight="{TemplateBinding MinHeight}"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    IsHitTestVisible="False" />
+
+                            <Border x:Name="PART_HoverBd"
+                                    Grid.ColumnSpan="2"
+                                    MinHeight="{TemplateBinding MinHeight}"
+                                    Background="{DynamicResource TextControlBackgroundPointerOver}"
+                                    BorderBrush="{DynamicResource TextControlBorderBrushPointerOver}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+
+                            <Border x:Name="PART_FocusBd"
+                                    Grid.ColumnSpan="2"
+                                    MinHeight="{TemplateBinding MinHeight}"
+                                    Background="{DynamicResource TextControlBackgroundFocused}"
+                                    BorderBrush="{DynamicResource TextControlBorderBrushFocused}"
+                                    BorderThickness="1,1,1,0"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+
+                            <Border x:Name="PART_FocusAccentBd"
+                                    Grid.ColumnSpan="2"
+                                    MinHeight="{TemplateBinding MinHeight}"
+                                    Background="Transparent"
+                                    BorderBrush="{DynamicResource TextControlBorderBrushFocused}"
+                                    BorderThickness="0,0,0,2"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    SnapsToDevicePixels="False"
+                                    UseLayoutRounding="False"
+                                    RenderTransformOrigin="0.5,1"
+                                    Opacity="0"
+                                    IsHitTestVisible="False">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="PART_FocusScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                            </Border>
+
+                            <ScrollViewer x:Name="PART_ContentHost"
+                                          Grid.Column="0"
+                                          CanContentScroll="{TemplateBinding ScrollViewer.CanContentScroll}"
+                                          HorizontalScrollBarVisibility="{TemplateBinding ScrollViewer.HorizontalScrollBarVisibility}"
+                                          VerticalScrollBarVisibility="{TemplateBinding ScrollViewer.VerticalScrollBarVisibility}"
+                                          IsDeferredScrollingEnabled="{TemplateBinding ScrollViewer.IsDeferredScrollingEnabled}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          IsTabStop="{TemplateBinding IsTabStop}"
+                                          Padding="{TemplateBinding Padding}"
+                                          Margin="{TemplateBinding BorderThickness}" />
+
+                            <Button x:Name="DeleteButton"
+                                    Grid.Column="1"
+                                    IsTabStop="False"
+                                    Focusable="False"
+                                    MinWidth="26"
+                                    Margin="0,4,4,4"
+                                    VerticalAlignment="Stretch"
+                                    Cursor="Arrow"
+                                    Visibility="Collapsed">
+                                <Button.Style>
+                                    <Style TargetType="Button">
+                                        <Setter Property="OverridesDefaultStyle" Value="True" />
+                                        <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+                                        <Setter Property="Foreground" Value="{DynamicResource TextControlButtonForeground}" />
+                                        <Setter Property="Background" Value="{DynamicResource TextControlButtonBackground}" />
+                                        <Setter Property="BorderBrush" Value="{DynamicResource TextControlButtonBorderBrush}" />
+                                        <Setter Property="Border.CornerRadius" Value="{DynamicResource ControlCornerRadius}" />
+                                        <Setter Property="Width" Value="{Binding ActualHeight, RelativeSource={RelativeSource Self}}" />
+                                        <Setter Property="Template">
+                                            <Setter.Value>
+                                                <ControlTemplate TargetType="Button">
+                                                    <Border x:Name="BtnBd"
+                                                            Background="{TemplateBinding Background}"
+                                                            BorderBrush="{TemplateBinding BorderBrush}"
+                                                            BorderThickness="{TemplateBinding BorderThickness}"
+                                                            CornerRadius="{TemplateBinding Border.CornerRadius}">
+                                                        <ContentPresenter HorizontalAlignment="Center"
+                                                                          VerticalAlignment="Center"
+                                                                          TextElement.Foreground="{TemplateBinding Foreground}" />
+                                                    </Border>
+                                                    <ControlTemplate.Triggers>
+                                                        <Trigger Property="IsMouseOver" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource TextControlButtonBackgroundPointerOver}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TextControlButtonBorderBrushPointerOver}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextControlButtonForegroundPointerOver}" />
+                                                        </Trigger>
+                                                        <Trigger Property="IsPressed" Value="True">
+                                                            <Setter Property="Background" Value="{DynamicResource TextControlButtonBackgroundPressed}" />
+                                                            <Setter Property="BorderBrush" Value="{DynamicResource TextControlButtonBorderBrushPressed}" />
+                                                            <Setter Property="Foreground" Value="{DynamicResource TextControlButtonForegroundPressed}" />
+                                                        </Trigger>
+                                                    </ControlTemplate.Triggers>
+                                                </ControlTemplate>
+                                            </Setter.Value>
+                                        </Setter>
+                                    </Style>
+                                </Button.Style>
+                                <TextBlock Text="&#xE894;"
+                                           FontFamily="{DynamicResource SymbolThemeFontFamily}"
+                                           FontSize="{DynamicResource TextBoxIconFontSize}"
+                                           HorizontalAlignment="Center"
+                                           VerticalAlignment="Center" />
+                            </Button>
+                        </Grid>
+
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter TargetName="PART_BaseBd" Property="Background" Value="{DynamicResource TextControlBackgroundDisabled}" />
+                                <Setter TargetName="PART_BaseBd" Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushDisabled}" />
+                                <Setter TargetName="PART_ContentHost" Property="TextElement.Foreground" Value="{DynamicResource TextControlForegroundDisabled}" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Compact Fluent numeric box without the space-hogging DeleteButton ('X') that eats narrow boxes on focus -->
         <Style x:Key="CompactNumBox" TargetType="TextBox">
             <Setter Property="OverridesDefaultStyle" Value="True" />
             <Setter Property="FocusVisualStyle" Value="{x:Null}" />
+            <Setter Property="local:FluentInput.Track" Value="True" />
             <Setter Property="Width" Value="64" />
             <Setter Property="Height" Value="30" />
             <Setter Property="MinWidth" Value="0" />
@@ -216,32 +396,55 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="TextBox">
-                        <Border x:Name="ContentBorder"
-                                Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="{TemplateBinding Border.CornerRadius}"
-                                SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}">
+                        <Grid>
+                            <Border x:Name="PART_BaseBd"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"
+                                    IsHitTestVisible="False" />
+                            <Border x:Name="PART_HoverBd"
+                                    Background="{DynamicResource TextControlBackgroundPointerOver}"
+                                    BorderBrush="{DynamicResource TextControlBorderBrushPointerOver}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <Border x:Name="PART_FocusBd"
+                                    Background="{DynamicResource TextControlBackgroundFocused}"
+                                    BorderBrush="{DynamicResource TextControlBorderBrushFocused}"
+                                    BorderThickness="1,1,1,0"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    SnapsToDevicePixels="{TemplateBinding SnapsToDevicePixels}"
+                                    Opacity="0"
+                                    IsHitTestVisible="False" />
+                            <Border x:Name="PART_FocusAccentBd"
+                                    Background="Transparent"
+                                    BorderBrush="{DynamicResource TextControlBorderBrushFocused}"
+                                    BorderThickness="0,0,0,2"
+                                    CornerRadius="{TemplateBinding Border.CornerRadius}"
+                                    SnapsToDevicePixels="False"
+                                    UseLayoutRounding="False"
+                                    RenderTransformOrigin="0.5,1"
+                                    Opacity="0"
+                                    IsHitTestVisible="False">
+                                <Border.RenderTransform>
+                                    <ScaleTransform x:Name="PART_FocusScale" ScaleX="1" ScaleY="1" />
+                                </Border.RenderTransform>
+                            </Border>
                             <ScrollViewer x:Name="PART_ContentHost"
                                           Margin="{TemplateBinding Padding}"
                                           VerticalAlignment="Center"
                                           Focusable="False"
                                           HorizontalScrollBarVisibility="Hidden"
                                           VerticalScrollBarVisibility="Hidden" />
-                        </Border>
+                        </Grid>
                         <ControlTemplate.Triggers>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="ContentBorder" Property="Background" Value="{DynamicResource TextControlBackgroundPointerOver}" />
-                                <Setter TargetName="ContentBorder" Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushPointerOver}" />
-                            </Trigger>
-                            <Trigger Property="IsKeyboardFocused" Value="True">
-                                <Setter TargetName="ContentBorder" Property="Background" Value="{DynamicResource TextControlBackgroundFocused}" />
-                                <Setter TargetName="ContentBorder" Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushFocused}" />
-                                <Setter TargetName="ContentBorder" Property="BorderThickness" Value="{DynamicResource TextControlBorderThemeThicknessFocused}" />
-                            </Trigger>
                             <Trigger Property="IsEnabled" Value="False">
-                                <Setter TargetName="ContentBorder" Property="Background" Value="{DynamicResource TextControlBackgroundDisabled}" />
-                                <Setter TargetName="ContentBorder" Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushDisabled}" />
+                                <Setter TargetName="PART_BaseBd" Property="Background" Value="{DynamicResource TextControlBackgroundDisabled}" />
+                                <Setter TargetName="PART_BaseBd" Property="BorderBrush" Value="{DynamicResource TextControlBorderBrushDisabled}" />
                                 <Setter Property="Foreground" Value="{DynamicResource TextControlForegroundDisabled}" />
                             </Trigger>
                         </ControlTemplate.Triggers>

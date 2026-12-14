@@ -317,6 +317,7 @@
                     <local:ScrollSurface x:Name="Surface" IsHitTestVisible="False" />
 
                     <TextBox x:Name="InlineTxt"
+                             Style="{StaticResource InlineAnnotBox}"
                              Visibility="Collapsed"
                              AcceptsReturn="True"
                              MinWidth="96"

@@ -57,7 +57,7 @@ internal sealed partial class ShotToastWin
         bool hasFile = expectSavedFile || (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath));
         int innerPxW = Math.Max(16, (int) Math.Round(imgW * safeScale));
         int innerPxH = Math.Max(16, (int) Math.Round(imgH * safeScale));
-        int padPx = mode == 1 ? Math.Max(16, (int) Math.Ceiling(30.0 * safeScale)) : 0;
+        int padPx = mode == 1 ? Math.Max(22, (int) Math.Ceiling(40.0 * safeScale)) : 0;
 
         // Derive DIP sizes back from exact integer pixel dims so Image Stretch.Fill is 1:1 with zero rounding distortion
         imgW = innerPxW / safeScale;
@@ -218,7 +218,7 @@ internal sealed partial class ShotToastWin
                 Visibility = Visibility.Collapsed,
                 Effect = new BlurEffect
                 {
-                    Radius = Math.Clamp(Math.Min(imgW, imgH) * 0.19, 13.0, 28.0),
+                    Radius = Math.Clamp(Math.Min(imgW, imgH) * 0.25, 18.0, 36.0),
                     KernelType = KernelType.Gaussian,
                     RenderingBias = RenderingBias.Performance
                 },

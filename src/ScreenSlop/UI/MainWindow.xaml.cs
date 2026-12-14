@@ -49,6 +49,7 @@ public partial class MainWindow : Window
     public void SyncHotkeyBadges() => HotkeySettings.SyncHotkeyBadges();
     public void OnDisplayMetricsChanged() => GeneralSettings.OnDisplayMetricsChanged();
     public void SyncExternalEditorText(string path) => GeneralSettings.SyncExternalEditorText(path);
+    public void OnThemeChanged() => AnnotationSettings.ApplyTheme();
 
     private void CancelPageInput()
     {

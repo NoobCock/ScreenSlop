@@ -51,6 +51,11 @@ public partial class OverlayWin
 
     private bool _syncingProp;
     private bool _propUndoArmed;
+    private bool _propWantOpen;
+    private int _propAnimTok;
+    private bool _barPlaced;
+    private double _barLeft, _barTop;
+    private int _barMoveTok;
 
     private static SolidColorBrush Frozen(Color c)
     {
@@ -98,12 +103,14 @@ public partial class OverlayWin
         BtFontInc.Foreground = fg;
         LblFontSz.Foreground = fg;
 
+        var accent = dark ? DarkAccentFg : LightAccentFg;
         foreach (var tb in new[] { TxtStroke, TxtMosBrush, TxtMosBlock })
         {
             tb.Background = boxBg;
             tb.BorderBrush = boxBd;
             tb.Foreground = fg;
             tb.CaretBrush = fg;
+            tb.Tag = accent;
         }
 
         UpdateToolButtons();
@@ -113,7 +120,7 @@ public partial class OverlayWin
         SetToolVisual(BtMosSmudge, _mosKind == MosKind.Smudge, shp: ShpMosSmudge);
         SetToolVisual(BtMosBrush, !_mosRect, shp: ShpMosBrush);
         SetToolVisual(BtMosRect, _mosRect, shp: ShpMosRect);
-        BuildColorSwatches();
+        BuildColorSwatches(animate: false);
     }
 
     private void SetupToolbarUi()
@@ -494,28 +501,20 @@ public partial class OverlayWin
         Focus();
     }
 
-    private void BuildColorSwatches()
+    private void BuildColorSwatches(bool animate = true)
     {
-        PnlColors.Children.Clear();
-        var accent = _isDark ? DarkAccentFg : LightAccentFg;
-        var subtleBd = Frozen(Color.FromArgb(100, 128, 128, 128));
-
-        foreach (var col in Palette)
-        {
-            var c = col;
-            bool sel = c == _curColor;
-            var sw = new Border
-            {
-                Width = 20,
-                Height = 20,
-                Margin = new Thickness(0, 0, 5, 0),
-                CornerRadius = new CornerRadius(4),
-                Background = Frozen(c),
-                BorderBrush = sel ? accent : subtleBd,
-                BorderThickness = new Thickness(sel ? 2.2 : 1),
-                Cursor = Cursors.Hand
-            };
-            sw.MouseLeftButtonDown += (_, ev) =>
+        Color accent = _isDark ? Color.FromRgb(76, 194, 255) : Color.FromRgb(0, 120, 212);
+        ColorSwatches.Sync(
+            PnlColors,
+            Palette,
+            _curColor,
+            accent,
+            Color.FromArgb(100, 128, 128, 128),
+            size: 20,
+            cornerRadius: 4,
+            itemMargin: new Thickness(0, 0, 5, 0),
+            canAnimate: () => BarRoot.Visibility == Visibility.Visible && _propWantOpen && App.Inst.Config.AnimOverlay,
+            onPick: c =>
             {
                 _curColor = c;
                 if (_active != null && _active.HasColor)
@@ -528,11 +527,8 @@ public partial class OverlayWin
                     InlineTxt.Foreground = Frozen(c);
                 if (IsPropNumFocused())
                     Focus();
-                BuildColorSwatches();
-                ev.Handled = true;
-            };
-            PnlColors.Children.Add(sw);
-        }
+            },
+            animate: animate);
     }
 
     private void SelectTool(ToolKind tk)
@@ -619,7 +615,7 @@ public partial class OverlayWin
         IcoRedo.Opacity = _redo.Count > 0 ? 1.0 : 0.35;
     }
 
-    private void RefreshPropBar()
+    private void RefreshPropBar(bool animate = true)
     {
         UpdateToolButtons();
         bool wantStroke = false, wantFont = false, wantMos = false, wantCol = false;
@@ -638,81 +634,152 @@ public partial class OverlayWin
         }
 
         bool show = wantStroke || wantFont || wantMos || wantCol;
-        PnlStroke.Visibility = wantStroke ? Visibility.Visible : Visibility.Collapsed;
-        PnlFont.Visibility = wantFont ? Visibility.Visible : Visibility.Collapsed;
-        PnlMosaic.Visibility = wantMos ? Visibility.Visible : Visibility.Collapsed;
-        PnlColors.Visibility = wantCol ? Visibility.Visible : Visibility.Collapsed;
-        PropSep.Visibility = ((wantStroke || wantFont) && wantCol) ? Visibility.Visible : Visibility.Collapsed;
+        if (show)
+        {
+            PnlStroke.Visibility = wantStroke ? Visibility.Visible : Visibility.Collapsed;
+            PnlFont.Visibility = wantFont ? Visibility.Visible : Visibility.Collapsed;
+            PnlMosaic.Visibility = wantMos ? Visibility.Visible : Visibility.Collapsed;
+            PnlColors.Visibility = wantCol ? Visibility.Visible : Visibility.Collapsed;
+            PropSep.Visibility = ((wantStroke || wantFont) && wantCol) ? Visibility.Visible : Visibility.Collapsed;
 
-        SyncAllPropControls();
-        LblFontSz.Text = _fontSz.ToString();
+            SyncAllPropControls();
+            LblFontSz.Text = _fontSz.ToString();
 
-        SetToolVisual(BtMosPixel, _mosKind == MosKind.Pixel, shp: ShpMosPixel);
-        SetToolVisual(BtMosGauss, _mosKind == MosKind.Gaussian, shp: ShpMosGauss);
-        SetToolVisual(BtMosSmudge, _mosKind == MosKind.Smudge, shp: ShpMosSmudge);
-        SetToolVisual(BtMosBrush, !_mosRect, shp: ShpMosBrush);
-        SetToolVisual(BtMosRect, _mosRect, shp: ShpMosRect);
-        PnlMosShape.Visibility = _mosKind != MosKind.Smudge ? Visibility.Visible : Visibility.Collapsed;
-        PnlMosBrush.Visibility = (_mosKind == MosKind.Smudge || !_mosRect) ? Visibility.Visible : Visibility.Collapsed;
-        SyncMosaicStrengthTooltip();
+            SetToolVisual(BtMosPixel, _mosKind == MosKind.Pixel, shp: ShpMosPixel);
+            SetToolVisual(BtMosGauss, _mosKind == MosKind.Gaussian, shp: ShpMosGauss);
+            SetToolVisual(BtMosSmudge, _mosKind == MosKind.Smudge, shp: ShpMosSmudge);
+            SetToolVisual(BtMosBrush, !_mosRect, shp: ShpMosBrush);
+            SetToolVisual(BtMosRect, _mosRect, shp: ShpMosRect);
+            PnlMosShape.Visibility = _mosKind != MosKind.Smudge ? Visibility.Visible : Visibility.Collapsed;
+            PnlMosBrush.Visibility = (_mosKind == MosKind.Smudge || !_mosRect) ? Visibility.Visible : Visibility.Collapsed;
+            SyncMosaicStrengthTooltip();
+        }
 
-        bool wasOpen = PropBar.Visibility == Visibility.Visible;
-        PropBar.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        bool wasOpen = _propWantOpen;
+        _propWantOpen = show;
+        bool doAnim = animate && App.Inst.Config.AnimOverlay;
+
         if (show && !wasOpen)
         {
-            if (App.Inst.Config.AnimOverlay)
-                PropBar.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, FadeDur) { EasingFunction = Md3EmphasizedEase.Shared });
+            _propAnimTok++;
+            PropBar.Visibility = Visibility.Visible;
+            PropBar.IsHitTestVisible = true;
+            if (doAnim)
+            {
+                var ease = Md3DecelEase.Shared;
+                PropBar.BeginAnimation(OpacityProperty,
+                    new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(165)) { EasingFunction = ease });
+                PropTrans.BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(-6.0, 0.0, TimeSpan.FromMilliseconds(195)) { EasingFunction = ease });
+            }
             else
             {
                 PropBar.BeginAnimation(OpacityProperty, null);
+                PropTrans.BeginAnimation(TranslateTransform.YProperty, null);
                 PropBar.Opacity = 1.0;
+                PropTrans.Y = 0.0;
             }
+        }
+        else if (show)
+        {
+            PropBar.Visibility = Visibility.Visible;
+            PropBar.IsHitTestVisible = true;
+            if (!doAnim)
+            {
+                PropBar.BeginAnimation(OpacityProperty, null);
+                PropTrans.BeginAnimation(TranslateTransform.YProperty, null);
+                PropBar.Opacity = 1.0;
+                PropTrans.Y = 0.0;
+            }
+        }
+        else if (wasOpen && doAnim && PropBar.Visibility == Visibility.Visible)
+        {
+            int tok = ++_propAnimTok;
+            PropBar.IsHitTestVisible = false;
+            var ease = Md3DecelEase.Shared;
+            var fade = new DoubleAnimation(0.0, TimeSpan.FromMilliseconds(135)) { EasingFunction = ease };
+            fade.Completed += (_, _) =>
+            {
+                if (_propAnimTok != tok || _propWantOpen) return;
+                PropBar.BeginAnimation(OpacityProperty, null);
+                PropTrans.BeginAnimation(TranslateTransform.YProperty, null);
+                PropBar.Opacity = 0.0;
+                PropTrans.Y = 0.0;
+                PropBar.Visibility = Visibility.Collapsed;
+            };
+            PropBar.BeginAnimation(OpacityProperty, fade);
+            PropTrans.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(-8.0, TimeSpan.FromMilliseconds(145)) { EasingFunction = ease });
         }
         else if (!show)
         {
+            _propAnimTok++;
             PropBar.BeginAnimation(OpacityProperty, null);
+            PropTrans.BeginAnimation(TranslateTransform.YProperty, null);
             PropBar.Opacity = 0.0;
+            PropTrans.Y = 0.0;
+            PropBar.IsHitTestVisible = true;
+            PropBar.Visibility = Visibility.Collapsed;
         }
 
         if (BarRoot.Visibility == Visibility.Visible)
-            PlaceToolbar();
+            PlaceToolbar(animate: doAnim);
     }
 
     private void ShowToolbar()
     {
         bool wasHidden = BarRoot.Visibility != Visibility.Visible;
+        if (wasHidden)
+        {
+            _barPlaced = false;
+            ResetBarMotion();
+        }
         BarRoot.Visibility = Visibility.Visible;
         SyncCaptureModeButtons();
-        RefreshPropBar();
-        PlaceToolbar();
+        RefreshPropBar(animate: !wasHidden);
 
         if (wasHidden && App.Inst.Config.AnimOverlay)
             BarRoot.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, FadeDur) { EasingFunction = Md3EmphasizedEase.Shared });
-        else
+        else if (wasHidden)
         {
             BarRoot.BeginAnimation(OpacityProperty, null);
             BarRoot.Opacity = 1.0;
         }
     }
 
+    private void ResetBarMotion()
+    {
+        _barMoveTok++;
+        BarTrans.BeginAnimation(TranslateTransform.XProperty, null);
+        BarTrans.BeginAnimation(TranslateTransform.YProperty, null);
+        BarTrans.X = 0.0;
+        BarTrans.Y = 0.0;
+        Subpx.End(BarRoot);
+    }
+
     private void HideToolbarTemp()
     {
+        _barPlaced = false;
+        _propWantOpen = false;
+        _propAnimTok++;
+        ResetBarMotion();
         BarRoot.BeginAnimation(OpacityProperty, null);
+        PropBar.BeginAnimation(OpacityProperty, null);
+        PropTrans.BeginAnimation(TranslateTransform.YProperty, null);
         BarRoot.Opacity = 0.0;
+        PropBar.Opacity = 0.0;
+        PropTrans.Y = 0.0;
+        PropBar.IsHitTestVisible = true;
+        PropBar.Visibility = Visibility.Collapsed;
         BarRoot.Visibility = Visibility.Collapsed;
     }
 
     private void HideToolbar()
     {
-        BarRoot.BeginAnimation(OpacityProperty, null);
-        PropBar.BeginAnimation(OpacityProperty, null);
-        BarRoot.Opacity = 0.0;
-        PropBar.Opacity = 0.0;
-        PropBar.Visibility = Visibility.Collapsed;
-        BarRoot.Visibility = Visibility.Collapsed;
+        HideToolbarTemp();
     }
 
-    private void PlaceToolbar()
+    private void PlaceToolbar(bool animate = false, double minAnimDistDip = 0.5)
     {
         if (_shot == null || !_hasSel || _sel.Empty) return;
 
@@ -721,9 +788,19 @@ public partial class OverlayWin
         double u = mon.Scale / ws;
 
         BarRoot.LayoutTransform = new ScaleTransform(u, u);
-        BarRoot.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        double bw = BarRoot.DesiredSize.Width;
-        double bh = BarRoot.DesiredSize.Height;
+        double bw, bh;
+        if (_propWantOpen)
+        {
+            BarRoot.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            bw = BarRoot.DesiredSize.Width;
+            bh = BarRoot.DesiredSize.Height;
+        }
+        else
+        {
+            MainBar.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            bw = MainBar.DesiredSize.Width * u;
+            bh = MainBar.DesiredSize.Height * u;
+        }
 
         Rect mDip = mon.Bounds.ToDip(ws);
         Rect sDip = _sel.ToDip(ws);
@@ -739,8 +816,52 @@ public partial class OverlayWin
             y = above >= mDip.Top + 6 * u ? above : mDip.Bottom - bh - 10 * u;
         }
 
+        double prevVisX = _barPlaced ? (_barLeft + BarTrans.X) : x;
+        double prevVisY = _barPlaced ? (_barTop + BarTrans.Y) : y;
+
+        _barLeft = x;
+        _barTop = y;
+        _barPlaced = true;
         Canvas.SetLeft(BarRoot, x);
         Canvas.SetTop(BarRoot, y);
+
+        double dx = prevVisX - x;
+        double dy = prevVisY - y;
+        bool shouldGlide = animate &&
+                           App.Inst.Config.AnimOverlay &&
+                           (Math.Abs(dx) > minAnimDistDip || Math.Abs(dy) > minAnimDistDip);
+
+        if (!shouldGlide)
+        {
+            ResetBarMotion();
+            return;
+        }
+
+        int tok = ++_barMoveTok;
+        var ease = Md3DecelEase.Shared;
+        var dur = TimeSpan.FromMilliseconds(240);
+
+        Subpx.Begin(BarRoot);
+        BarTrans.BeginAnimation(TranslateTransform.XProperty, null);
+        BarTrans.BeginAnimation(TranslateTransform.YProperty, null);
+        BarTrans.X = dx;
+        BarTrans.Y = dy;
+
+        // If MainBar is gliding downward as PropBar closes, counter-slide PropBar so it never dips over the taskbar
+        if (!_propWantOpen && PropBar.Visibility == Visibility.Visible && dy < -1.0)
+        {
+            PropTrans.BeginAnimation(TranslateTransform.YProperty,
+                new DoubleAnimation(dy / Math.Max(0.25, u), dur) { EasingFunction = ease });
+        }
+
+        BarTrans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
+        var glideY = new DoubleAnimation(0.0, dur) { EasingFunction = ease };
+        glideY.Completed += (_, _) =>
+        {
+            if (_barMoveTok != tok) return;
+            ResetBarMotion();
+        };
+        BarTrans.BeginAnimation(TranslateTransform.YProperty, glideY);
     }
 
     private void OpenInlineText(int pxX, int pxY, TextAnn? existing)

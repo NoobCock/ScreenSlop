@@ -326,6 +326,7 @@ public partial class App : Application, INotifyPropertyChanged
             merged[0] = new ResourceDictionary { Source = wantDict };
 
         Tray.EnableWin11DarkMenus(t);
+        MainWin?.OnThemeChanged();
         foreach (var ov in _overlayStack) ov.ApplyOverlayTheme(IsDarkTheme);
         foreach (var ov in _idleOverlays) ov.ApplyOverlayTheme(IsDarkTheme);
         ScrollEditWin.ApplyAllThemes(IsDarkTheme);

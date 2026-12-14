@@ -83,7 +83,7 @@ internal sealed partial class ShotToastWin
                     item.ImgVisual.Visibility = Visibility.Visible;
                 }
 
-                StartFocus(item, flashLead);
+                StartFocus(item, TimeSpan.FromMilliseconds(100));
 
                 var fadeWhite = new DoubleAnimation(0.96, 0.0, TimeSpan.FromMilliseconds(630))
                 {
@@ -121,16 +121,16 @@ internal sealed partial class ShotToastWin
         Canvas.SetTop(layer, Canvas.GetTop(img));
         host.Children.Insert(host.Children.IndexOf(img) + 1, layer);
 
-        var focus = new ParallelTimeline(delay, TimeSpan.FromMilliseconds(900))
+        var focus = new ParallelTimeline(delay, TimeSpan.FromMilliseconds(660))
         {
-            AccelerationRatio = 0.9,
-            DecelerationRatio = 0.1
+            AccelerationRatio = 0.70,
+            DecelerationRatio = 0.20
         };
         focus.CurrentTimeInvalidated += (sender, _) =>
         {
             if (sender is not Clock { CurrentProgress: double t } || item.Closing) return;
             // Spend more time on small radii, where a single step brings text into focus.
-            double radius = start * (1.0 - t) / (1.0 + start * t / 2.0);
+            double radius = start * (1.0 - t) / (1.0 + start * t / 1.65);
             if (radius > 2.0)
             {
                 double lo = Math.Floor(radius);

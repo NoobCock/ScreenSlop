@@ -89,47 +89,29 @@ public partial class AnnotationPage : SettingsPage
         WireAnnotDefaults();
     }
 
-    private void BuildDefColorSwatches(string activeHex)
+    internal void ApplyTheme() => BuildDefColorSwatches(App.Inst.Config.ColorHex, animate: false);
+
+    private void BuildDefColorSwatches(string activeHex, bool animate = false)
     {
-        PnlDefColors.Children.Clear();
         Color activeCol = DefPalette[0];
         try { if (ColorConverter.ConvertFromString(activeHex) is Color parsed) activeCol = parsed; } catch { }
 
-        var subtleBd = new SolidColorBrush(Color.FromArgb(110, 130, 138, 150));
-        subtleBd.Freeze();
+        Color accentCol = TryFindResource("AccentFillColorDefaultBrush") is SolidColorBrush ab
+            ? ab.Color
+            : Color.FromRgb(76, 194, 255);
 
-        foreach (var col in DefPalette)
-        {
-            var c = col;
-            string hex = $"#{c.R:X2}{c.G:X2}{c.B:X2}";
-            bool sel = c == activeCol;
-
-            var fill = new SolidColorBrush(c);
-            fill.Freeze();
-
-            var bd = new Border
-            {
-                Width = 22,
-                Height = 22,
-                Margin = new Thickness(5, 0, 0, 0),
-                CornerRadius = new CornerRadius(5),
-                Background = fill,
-                BorderThickness = new Thickness(sel ? 2.2 : 1.0),
-                Cursor = Cursors.Hand
-            };
-            if (sel)
-                bd.SetResourceReference(Border.BorderBrushProperty, "AccentFillColorDefaultBrush");
-            else
-                bd.BorderBrush = subtleBd;
-
-            bd.MouseLeftButtonDown += (_, e) =>
-            {
-                SaveUi(cfg => cfg.ColorHex = hex);
-                BuildDefColorSwatches(hex);
-                e.Handled = true;
-            };
-            PnlDefColors.Children.Add(bd);
-        }
+        ColorSwatches.Sync(
+            PnlDefColors,
+            DefPalette,
+            activeCol,
+            accentCol,
+            Color.FromArgb(110, 130, 138, 150),
+            size: 22,
+            cornerRadius: 5,
+            itemMargin: new Thickness(5, 0, 0, 0),
+            canAnimate: () => IsLoaded && IsVisible && App.Inst.Config.AnimUi,
+            onPick: c => SaveUi(cfg => cfg.ColorHex = $"#{c.R:X2}{c.G:X2}{c.B:X2}"),
+            animate: animate);
     }
 
     private void WireAnnotDefaults()

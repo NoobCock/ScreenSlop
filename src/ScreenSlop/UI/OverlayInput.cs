@@ -426,7 +426,7 @@ public partial class OverlayWin
                 int nx = Math.Clamp(_sel.X + dx, 0, _shot.W - _sel.W);
                 int ny = Math.Clamp(_sel.Y + dy, 0, _shot.H - _sel.H);
                 _sel = new PxRect(nx, ny, _sel.W, _sel.H);
-                PlaceToolbar();
+                PlaceToolbar(animate: true, minAnimDistDip: 16.0);
             }
             Repaint();
             e.Handled = true;
