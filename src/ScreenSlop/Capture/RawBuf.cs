@@ -8,7 +8,8 @@ namespace ScreenSlop;
 // Replaces ArrayPool<byte>.Shared which was hoarding 350MB+ of 16MB LOH arrays in per-core TLS stacks like a memory goblin.
 internal sealed unsafe class RawBuf : IDisposable
 {
-    private const int MaxCached = 2;
+    private const int MaxCached = 1;
+    private const int MaxPoolableBytes = 36 * 1024 * 1024;
     private static readonly object PoolLock = new();
     private static readonly List<(IntPtr Ptr, int Cap)> Pool = new(MaxCached);
 
@@ -79,12 +80,15 @@ internal sealed unsafe class RawBuf : IDisposable
         if (ptr == IntPtr.Zero) return;
 
         bool keep = false;
-        lock (PoolLock)
+        if (cap <= MaxPoolableBytes)
         {
-            if (Pool.Count < MaxCached)
+            lock (PoolLock)
             {
-                Pool.Add((ptr, cap));
-                keep = true;
+                if (Pool.Count < MaxCached)
+                {
+                    Pool.Add((ptr, cap));
+                    keep = true;
+                }
             }
         }
 

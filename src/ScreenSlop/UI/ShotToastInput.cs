@@ -226,8 +226,9 @@ internal sealed partial class ShotToastWin
 
     private static BitmapSource? TryResolvePullBitmapSync(ToastItem item)
     {
-        if (item.Bmp != null)
-            return item.Bmp;
+        var mat = item.MaterializeRetainedBitmap();
+        if (mat != null)
+            return mat;
 
         if (!string.IsNullOrEmpty(item.SavedPath) && File.Exists(item.SavedPath))
         {
@@ -613,8 +614,9 @@ internal sealed partial class ShotToastWin
 
     private async Task<BitmapSource?> ResolveItemBitmapAsync(ToastItem item)
     {
-        if (item.Bmp != null)
-            return item.Bmp;
+        var mat = item.MaterializeRetainedBitmap();
+        if (mat != null)
+            return mat;
 
         string savedFile = await ResolveSavedPathAsync(item);
         if (!string.IsNullOrEmpty(savedFile) && File.Exists(savedFile))

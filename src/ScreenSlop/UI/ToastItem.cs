@@ -1,3 +1,5 @@
+using System;
+using System.IO;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -16,6 +18,9 @@ internal sealed class ToastItem
     internal readonly int Mode;   // 1 = iOS, 2 = Photo
     internal readonly int Anchor; // 0=BL, 1=BR, 2=TL, 3=TR, 4=BC, 5=TC
     internal BitmapSource? Bmp;
+    internal RawBuf? RetainedRaw;
+    internal int RawW, RawH, RawStride;
+    internal bool DropRawAfterSave;
     internal readonly PxRect GlobalSrc;
     internal NameFmt.CaptureMeta? Meta;
 
@@ -84,9 +89,37 @@ internal sealed class ToastItem
         {
             string res = await task;
             if (!string.IsNullOrEmpty(res))
+            {
                 SavedPath = res;
+                if (DropRawAfterSave)
+                    Application.Current?.Dispatcher.BeginInvoke(DropRetainedRawIfSaved);
+            }
         }
         catch { }
+    }
+
+    private void DropRetainedRawIfSaved()
+    {
+        if (RetainedRaw != null && !string.IsNullOrEmpty(SavedPath) && File.Exists(SavedPath))
+        {
+            RetainedRaw.Dispose();
+            RetainedRaw = null;
+        }
+    }
+
+    internal BitmapSource? MaterializeRetainedBitmap()
+    {
+        if (Bmp != null) return Bmp;
+        if (RetainedRaw == null || RetainedRaw.Handle == IntPtr.Zero || RawW < 1 || RawH < 1)
+            return null;
+
+        var created = BitmapSource.Create(RawW, RawH, 96, 96, PixelFormats.Pbgra32, null,
+            RetainedRaw.Handle, RawH * RawStride, RawStride);
+        created.Freeze();
+        Bmp = created;
+        RetainedRaw.Dispose();
+        RetainedRaw = null;
+        return created;
     }
 
     internal void ReleaseVisualRefs()
@@ -131,6 +164,8 @@ internal sealed class ToastItem
         PullReverting = false;
         PullLatchedSticker = false;
 
+        RetainedRaw?.Dispose();
+        RetainedRaw = null;
         Bmp = null;
         GpuThumb = null;
         ThumbTask = null;

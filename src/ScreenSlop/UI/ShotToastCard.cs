@@ -85,13 +85,8 @@ internal sealed partial class ShotToastWin
         double imgH = innerPxH / safeScale;
         double iosPad = padPx / safeScale;
 
-        // Only allocate a 16-33MB full-res BitmapSource if the toast actually needs unsaved / lossless-edit pixels on click
-        BitmapSource? fullBmp = null;
-        if (keepFullBmp)
-        {
-            fullBmp = BitmapSource.Create(srcW, srcH, 96, 96, PixelFormats.Pbgra32, null, raw.Handle, srcH * srcStride, srcStride);
-            fullBmp.Freeze();
-        }
+        // Share ref-counted unmanaged RawBuf with zero 16-33MB WIC BitmapSource duplication; only materialize on-demand if user triggers edit/sticker/copy!
+        RawBuf? retainedRaw = keepFullBmp ? raw.AddRef() : null;
 
         BitmapSource? immediateGpuBmp = null;
         if (mode == 2)
@@ -117,8 +112,12 @@ internal sealed partial class ShotToastWin
             EnableClearType = false
         };
 
-        var item = new ToastItem(this, mode, anchor, fullBmp, globalSrc, savedPath, cardElem)
+        var item = new ToastItem(this, mode, anchor, bmp: null, globalSrc, savedPath, cardElem)
         {
+            RetainedRaw = retainedRaw,
+            RawW = srcW,
+            RawH = srcH,
+            RawStride = srcStride,
             ScaleTargetA = targetA,
             ScaleTargetB = targetB,
             ImgVisual = imgVis,
@@ -398,7 +397,8 @@ internal sealed partial class ShotToastWin
         int outW = innerW + padPx * 2;
         int outH = innerH + padPx * 2;
         int outStride = outW * 4;
-        byte[] dst = new byte[outH * outStride];
+        int outByteLen = outH * outStride;
+        byte[] dst = ArrayPool<byte>.Shared.Rent(outByteLen);
 
         var kx = BuildLanczos3Spans(srcW, fitW);
         var ky = BuildLanczos3Spans(srcH, fitH);
@@ -556,15 +556,16 @@ internal sealed partial class ShotToastWin
                         Buffer.MemoryCopy(dp + (long) mb * outStride, dp + (long) (padPx + innerH + p) * outStride, outStride, outStride);
                     }
                 }
+
+                var wb = BitmapSource.Create(outW, outH, 96, 96, PixelFormats.Pbgra32, null, (IntPtr) dp, outByteLen, outStride);
+                wb.Freeze();
+                return wb;
             }
         }
         finally
         {
             ArrayPool<float>.Shared.Return(tmpBuf);
+            ArrayPool<byte>.Shared.Return(dst);
         }
-
-        var wb = BitmapSource.Create(outW, outH, 96, 96, PixelFormats.Pbgra32, null, dst, outStride);
-        wb.Freeze();
-        return wb;
     }
 }

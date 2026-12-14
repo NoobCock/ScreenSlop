@@ -399,6 +399,8 @@ internal static class Win32
     [DllImport("kernel32.dll")] public static extern IntPtr GlobalFree(IntPtr hMem);
     [DllImport("kernel32.dll")] public static extern IntPtr VirtualAlloc(IntPtr lpAddress, UIntPtr dwSize, uint flAllocationType, uint flProtect);
     [DllImport("kernel32.dll")] public static extern bool VirtualFree(IntPtr lpAddress, UIntPtr dwSize, uint dwFreeType);
+    [DllImport("kernel32.dll")] public static extern bool VirtualLock(IntPtr lpAddress, UIntPtr dwSize);
+    [DllImport("kernel32.dll")] public static extern bool VirtualUnlock(IntPtr lpAddress, UIntPtr dwSize);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr CreateFileMapping(IntPtr hFile, IntPtr lpAttributes, uint flProtect, uint dwMaxHigh, uint dwMaxLow, string? lpName);
     [DllImport("kernel32.dll")] public static extern IntPtr MapViewOfFile(IntPtr hFileMappingObject, uint dwDesiredAccess, uint dwFileOffsetHigh, uint dwFileOffsetLow, UIntPtr dwNumberOfBytesToMap);
     [DllImport("kernel32.dll")] public static extern bool UnmapViewOfFile(IntPtr lpBaseAddress);

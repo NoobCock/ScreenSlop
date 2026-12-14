@@ -66,7 +66,7 @@ internal sealed partial class StickerWin
 
     private void BuildSideIslandsAndMenu()
     {
-        var icons = TryFindResource("FluentIcons") as FontFamily ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        var icons = Application.Current?.TryFindResource("FluentIcons") as FontFamily ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
 
         // Invisible alpha=1 hover bridge (ONLY active when islands are open so moving across the 8px gap never drops hover)
         _hoverBridge = new Rectangle
@@ -312,7 +312,7 @@ internal sealed partial class StickerWin
 
                 if (!doAnim)
                 {
-                    isl.Button.BeginAnimation(OpacityProperty, null);
+                    isl.Button.BeginAnimation(UIElement.OpacityProperty, null);
                     isl.Trans.BeginAnimation(TranslateTransform.XProperty, null);
                     isl.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                     isl.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -336,7 +336,7 @@ internal sealed partial class StickerWin
                     isl.Scale.ScaleY = 0.65;
                 }
 
-                isl.Button.BeginAnimation(OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(145))
+                isl.Button.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, TimeSpan.FromMilliseconds(145))
                 {
                     BeginTime = delay,
                     EasingFunction = Md3DecelEase.Shared
@@ -369,7 +369,7 @@ internal sealed partial class StickerWin
 
                 if (!doAnim)
                 {
-                    isl.Button.BeginAnimation(OpacityProperty, null);
+                    isl.Button.BeginAnimation(UIElement.OpacityProperty, null);
                     isl.Trans.BeginAnimation(TranslateTransform.XProperty, null);
                     isl.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, null);
                     isl.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -400,7 +400,7 @@ internal sealed partial class StickerWin
                     };
                 }
 
-                isl.Button.BeginAnimation(OpacityProperty, fade);
+                isl.Button.BeginAnimation(UIElement.OpacityProperty, fade);
                 isl.Trans.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(tuckedX, dur) { BeginTime = delay, EasingFunction = ease });
                 isl.Scale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.68, dur) { BeginTime = delay, EasingFunction = ease });
                 isl.Scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.68, dur) { BeginTime = delay, EasingFunction = ease });
@@ -411,12 +411,7 @@ internal sealed partial class StickerWin
     private void ToggleTopmost()
     {
         _pinTop = !_pinTop;
-        Topmost = _pinTop;
-        if (Hwnd != IntPtr.Zero)
-        {
-            Win32.SetWindowPos(Hwnd, _pinTop ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST, 0, 0, 0, 0,
-                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-        }
+        RebindStageHostForTopmost();
         SyncIslandStateVisuals();
         SyncMenuState();
     }
@@ -525,7 +520,7 @@ internal sealed partial class StickerWin
                 "PNG Image (*.png)|*.png|JPEG Image (*.jpg;*.jpeg)|*.jpg;*.jpeg|WebP Image (*.webp)|*.webp|AVIF Image (*.avif)|*.avif|BMP Bitmap (*.bmp)|*.bmp")
         };
 
-        bool ok = dlg.ShowDialog(this) == true && !string.IsNullOrWhiteSpace(dlg.FileName);
+        bool ok = dlg.ShowDialog(_host) == true && !string.IsNullOrWhiteSpace(dlg.FileName);
         if (wasTop && Hwnd != IntPtr.Zero)
             Win32.SetWindowPos(Hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
 
@@ -593,7 +588,7 @@ internal sealed partial class StickerWin
     {
         if (_ctxPopup != null) return;
 
-        var icons = TryFindResource("FluentIcons") as FontFamily ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
+        var icons = Application.Current?.TryFindResource("FluentIcons") as FontFamily ?? new FontFamily("Segoe Fluent Icons, Segoe MDL2 Assets");
         bool dark = App.TryInst?.IsDarkTheme ?? true;
 
         _miPin = MakeMenuRow(icons, "\uE718", out _lblMenuPin, out _icoMenuPinChk, isToggle: true, ToggleTopmost);
@@ -693,7 +688,7 @@ internal sealed partial class StickerWin
         {
             AllowsTransparency = true,
             PopupAnimation = PopupAnimation.None,
-            PlacementTarget = this,
+            PlacementTarget = _cardUnit,
             Placement = PlacementMode.MousePoint,
             StaysOpen = true,
             Child = host
@@ -778,7 +773,7 @@ internal sealed partial class StickerWin
             Content = rowBd
         };
         var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-        cp.SetValue(HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
+        cp.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Stretch);
         var tpl = new ControlTemplate(typeof(Button)) { VisualTree = cp };
         btn.Template = tpl;
 
@@ -812,9 +807,10 @@ internal sealed partial class StickerWin
 
     private void OpenStickerContextMenu()
     {
-        // Ensure StickerWin is foreground/active so clicking any external window or desktop fires Deactivated -> CloseContextMenu()!
-        Activate();
-        Focus();
+        // Ensure shared stage is foreground/active so clicking any external window or desktop fires Deactivated -> CloseContextMenu()!
+        _host.Activate();
+        _host.Focus();
+        _host.ActiveItem = this;
 
         EnsureContextMenuBuilt();
         ApplyStickerTheme(App.TryInst?.IsDarkTheme ?? true);
@@ -838,7 +834,7 @@ internal sealed partial class StickerWin
         var dur = TimeSpan.FromMilliseconds(190);
         if (_ctxBodyBd != null) Subpx.Begin(_ctxBodyBd);
 
-        _ctxCard.BeginAnimation(OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
+        _ctxCard.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = ease });
         _ctxScale.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.95, 1.0, dur) { EasingFunction = ease });
         _ctxScale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.95, 1.0, dur) { EasingFunction = ease });
         var slide = new DoubleAnimation(-8.0, 0.0, dur) { EasingFunction = ease };

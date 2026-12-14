@@ -30,20 +30,9 @@ public static class Exporter
 
         rc = rc.Clamp(shot.W, shot.H);
         int w = Math.Max(1, rc.W), h = Math.Max(1, rc.H);
-        int dstStride = w * 4;
-        byte[] pixels = new byte[h * dstStride];
-        fixed (byte* pDst = pixels)
-        {
-            byte* srcBase = shot.PixelPtr;
-            int srcStride = shot.PixelStride;
-            for (int y = 0; y < h; y++)
-            {
-                byte* s = srcBase + (long) (rc.Y + y) * srcStride + (rc.X << 2);
-                byte* d = pDst + (long) y * dstStride;
-                Buffer.MemoryCopy(s, d, dstStride, dstStride);
-            }
-        }
-        var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, dstStride);
+        byte* subPtr = shot.PixelPtr + (long) rc.Y * shot.PixelStride + (rc.X << 2);
+        int spanBytes = (h - 1) * shot.PixelStride + (w << 2);
+        var bmp = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, (IntPtr) subPtr, spanBytes, shot.PixelStride);
         bmp.Freeze();
         return bmp;
     }
@@ -180,6 +169,8 @@ public static class Exporter
             toast = ShotToastWin.ShowToastFromRaw(
                 cfg.ShotAnim, raw, w, h, stride, globalRc, "",
                 expectSavedFile: true, keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta);
+            if (toast != null && ext is ".png" or ".bmp")
+                toast.DropRawAfterSave = true;
         }
 
         var saveTask = EnqueueTrackedJob(async () =>
@@ -250,6 +241,8 @@ public static class Exporter
             toast = ShotToastWin.ShowToastFromRaw(
                 cfg.ShotAnim, raw, w, h, stride, globalRc, "",
                 expectSavedFile: doSave, keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta);
+            if (toast != null && doSave && ext is ".png" or ".bmp")
+                toast.DropRawAfterSave = true;
         }
 
         var job = EnqueueTrackedJob(async () =>

@@ -9,16 +9,467 @@ using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
-using System.Windows.Media.Effects;
 using System.Windows.Media.Imaging;
-using System.Windows.Threading;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 
 namespace ScreenSlop;
 
-internal sealed partial class StickerWin : Window
+// Desktop sticker hosted on a shared stationary Direct-D3D9 StickerStageHost:
+// - 1 shared swapchain across ALL stickers in the same Topmost band (0 MB extra D3D9 swapchain cost for stickers #2..#N; 0 MB when closed!)
+// - Zero SetWindowPos moves/resizes during drag, crop, inner wheel zoom, Ctrl+Wheel outer zoom, or 100% double-click reset (0-twitch 260Hz)
+internal sealed partial class StickerWin
 {
+    private sealed class StickerStageHost : Window
+    {
+        public IntPtr Hwnd { get; private set; }
+        public readonly Canvas Root = new() { Background = null, ClipToBounds = false };
+        public readonly List<StickerWin> Items = new();
+        public StickerWin? ActiveItem;
+
+        public int WinPxX, WinPxY, WinPxW, WinPxH;
+        public bool StageInitialized;
+        public bool CoversVirtualDesktop;
+        public bool HostUncloaked;
+
+        private readonly bool _isTopBand;
+        private IntPtr _origWndProc;
+        private Win32.WndProcDelegate? _subProcDel;
+        private DispatcherTimer? _hitTimer;
+        private bool _isPassThrough;
+        private int _zCounter = 10;
+
+        public StickerStageHost(bool isTopBand, int refPxX, int refPxY)
+        {
+            _isTopBand = isTopBand;
+            Title = "ScreenSlop Sticker Stage";
+            WindowStyle = WindowStyle.None;
+            AllowsTransparency = false;
+            OverridesDefaultStyle = true;
+            Template = CreateBareWindowTemplate();
+            Background = null;
+            ResizeMode = ResizeMode.NoResize;
+            ShowInTaskbar = false;
+            Topmost = isTopBand;
+            WindowStartupLocation = WindowStartupLocation.Manual;
+            SnapsToDevicePixels = false;
+            UseLayoutRounding = false;
+            TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
+            TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
+            Content = Root;
+
+            Left = 0;
+            Top = 0;
+            Width = 64;
+            Height = 64;
+
+            Hwnd = new WindowInteropHelper(this).EnsureHandle();
+            Win32.SetCloak(Hwnd, true);
+            SetPassThrough(true);
+            Show();
+            InitOnMonitor(refPxX, refPxY);
+
+            Deactivated += (_, _) =>
+            {
+                foreach (var it in Items.ToArray())
+                {
+                    if (Stopwatch.GetTimestamp() >= it._suppressMenuDeactivateUntil)
+                        it.CloseContextMenu();
+                    it.ScheduleHoverCheck();
+                }
+            };
+
+            PreviewKeyDown += OnStagePreviewKeyDown;
+        }
+
+        private static ControlTemplate CreateBareWindowTemplate()
+        {
+            var tpl = new ControlTemplate(typeof(Window))
+            {
+                VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
+            };
+            tpl.Seal();
+            return tpl;
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            Hwnd = new WindowInteropHelper(this).Handle;
+            var src = HwndSource.FromHwnd(Hwnd);
+            if (src != null)
+            {
+                if (src.CompositionTarget != null)
+                    src.CompositionTarget.BackgroundColor = Colors.Transparent;
+                src.AddHook(StageWndProc);
+            }
+
+            const long stripFrameMask = 0x00C00000L | 0x00040000L | 0x00800000L | 0x00400000L | 0x00080000L;
+            long st = Win32.GetWindowLongPtr(Hwnd, Win32.GWL_STYLE).ToInt64();
+            Win32.SetWindowLongPtr(Hwnd, Win32.GWL_STYLE, new IntPtr((st & ~stripFrameMask) | Win32.WS_POPUP));
+
+            _subProcDel = SubWndProc;
+            _origWndProc = Win32.SetWindowLongPtr(Hwnd, Win32.GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_subProcDel));
+
+            long ex = Win32.GetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE).ToInt64();
+            Win32.SetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_LAYERED));
+            Win32.SetLayeredWindowAttributes(Hwnd, 0, 255, Win32.LWA_ALPHA);
+
+            int noBackdrop = Win32.DWMSBT_NONE;
+            Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_SYSTEMBACKDROP_TYPE, ref noBackdrop, sizeof(int));
+            int noRound = Win32.DWMWCP_DONOTROUND;
+            Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref noRound, sizeof(int));
+            int noBorder = Win32.DWMWA_COLOR_NONE;
+            Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
+            int ncDis = Win32.DWMNCRP_DISABLED;
+            Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_NCRENDERING_POLICY, ref ncDis, sizeof(int));
+
+            var margins = new Win32.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
+            Win32.DwmExtendFrameIntoClientArea(Hwnd, ref margins);
+        }
+
+        private unsafe IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
+        {
+            IntPtr res = Win32.CallWindowProcW(_origWndProc, hwnd, msg, wParam, lParam);
+            if (msg == Win32.WM_STYLECHANGING && wParam.ToInt64() == Win32.GWL_EXSTYLE && lParam != IntPtr.Zero)
+            {
+                var ss = (Win32.STYLESTRUCT*) lParam;
+                ss->styleNew |= (uint) Win32.WS_EX_LAYERED;
+            }
+            return res;
+        }
+
+        private IntPtr StageWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            if (msg == Win32.WM_NCCALCSIZE && wParam != IntPtr.Zero)
+            {
+                handled = true;
+                return IntPtr.Zero;
+            }
+            if (msg == Win32.WM_DPICHANGED && lParam != IntPtr.Zero)
+            {
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    foreach (var it in Items.ToArray())
+                    {
+                        if (!it._closing && !it._morphing)
+                        {
+                            it.StopResetAnim();
+                            it.StopOuterZoomAnim(syncResting: false);
+                            it.SyncRestingLayoutAndWindow();
+                        }
+                    }
+                }));
+                handled = true;
+                return IntPtr.Zero;
+            }
+            return IntPtr.Zero;
+        }
+
+        public double Scale()
+        {
+            var dpi = VisualTreeHelper.GetDpi(this);
+            return dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        }
+
+        private void InitOnMonitor(int refPxX, int refPxY)
+        {
+            if (Hwnd == IntPtr.Zero) return;
+
+            int monL = 0, monT = 0;
+            int monW = Math.Max(320, Win32.GetSystemMetrics(Win32.SM_CXSCREEN));
+            int monH = Math.Max(240, Win32.GetSystemMetrics(Win32.SM_CYSCREEN));
+
+            var pt = new Win32.POINT { X = refPxX, Y = refPxY };
+            IntPtr hMon = Win32.MonitorFromPoint(pt, Win32.MONITOR_DEFAULTTONEAREST);
+            var mi = new Win32.MONITORINFO { cbSize = Marshal.SizeOf<Win32.MONITORINFO>() };
+            if (hMon != IntPtr.Zero && Win32.GetMonitorInfo(hMon, ref mi))
+            {
+                monL = mi.rcMonitor.Left;
+                monT = mi.rcMonitor.Top;
+                monW = Math.Max(64, mi.rcMonitor.W);
+                monH = Math.Max(64, mi.rcMonitor.H);
+            }
+
+            int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
+            int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
+            int vw = Math.Max(64, Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN));
+            int vh = Math.Max(64, Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN));
+
+            WinPxX = monL;
+            WinPxY = monT;
+            WinPxW = monW;
+            WinPxH = monH;
+            StageInitialized = true;
+            CoversVirtualDesktop = (vx == monL && vy == monT && vw == monW && vh == monH);
+
+            IntPtr zOrder = _isTopBand ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST;
+            Win32.SetWindowPos(Hwnd, zOrder, WinPxX, WinPxY, WinPxW, WinPxH,
+                Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+        }
+
+        public void EnsureCoversBounds(double cardXpx, double cardYpx, double cardWpx, double cardHpx, double ws)
+        {
+            if (CoversVirtualDesktop || Hwnd == IntPtr.Zero) return;
+
+            int padXpx = (int) Math.Ceiling(SideGutterDip * ws);
+            int padYpx = (int) Math.Ceiling(VertGutterDip * ws);
+            if (cardXpx - padXpx >= WinPxX &&
+                cardYpx - padYpx >= WinPxY &&
+                cardXpx + cardWpx + padXpx <= WinPxX + WinPxW &&
+                cardYpx + cardHpx + padYpx <= WinPxY + WinPxH)
+                return;
+
+            int oldX = WinPxX;
+            int oldY = WinPxY;
+            int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
+            int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
+            int vw = Math.Clamp(Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN), 64, 8192);
+            int vh = Math.Clamp(Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN), 64, 8192);
+
+            WinPxX = vx;
+            WinPxY = vy;
+            WinPxW = vw;
+            WinPxH = vh;
+            CoversVirtualDesktop = true;
+
+            double shiftDipX = (oldX - WinPxX) / ws;
+            double shiftDipY = (oldY - WinPxY) / ws;
+            if (Math.Abs(shiftDipX) > 1e-6 || Math.Abs(shiftDipY) > 1e-6)
+            {
+                foreach (var sibling in Items)
+                {
+                    if (sibling._closing) continue;
+                    double nl = Canvas.GetLeft(sibling._cardUnit) + shiftDipX;
+                    double nt = Canvas.GetTop(sibling._cardUnit) + shiftDipY;
+                    Canvas.SetLeft(sibling._cardUnit, nl);
+                    Canvas.SetTop(sibling._cardUnit, nt);
+                    sibling.PositionSideIslands(ws, nl, nt, Math.Max(16, (int) Math.Round(sibling._cardUnit.Width * ws)));
+                }
+            }
+
+            IntPtr zOrder = _isTopBand ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST;
+            Win32.SetWindowPos(Hwnd, zOrder, WinPxX, WinPxY, WinPxW, WinPxH,
+                Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
+        }
+
+        public void EnsureUncloaked()
+        {
+            if (Hwnd == IntPtr.Zero) return;
+            if (!HostUncloaked)
+            {
+                HostUncloaked = true;
+                Win32.SetCloak(Hwnd, false);
+            }
+            EnsureHitTimer();
+        }
+
+        public void AttachItem(StickerWin item)
+        {
+            if (VisualTreeHelper.GetParent(item._stage) is Panel prevPanel && !ReferenceEquals(prevPanel, Root))
+                prevPanel.Children.Remove(item._stage);
+
+            if (!Items.Contains(item))
+                Items.Add(item);
+            if (!Root.Children.Contains(item._stage))
+                Root.Children.Add(item._stage);
+            Panel.SetZIndex(item._stage, ++_zCounter);
+            ActiveItem = item;
+        }
+
+        public void BringToFront(StickerWin item)
+        {
+            int idx = Items.IndexOf(item);
+            if (idx >= 0 && idx < Items.Count - 1)
+            {
+                Items.RemoveAt(idx);
+                Items.Add(item);
+            }
+            Panel.SetZIndex(item._stage, ++_zCounter);
+            ActiveItem = item;
+            if (Hwnd != IntPtr.Zero)
+            {
+                IntPtr zOrder = _isTopBand ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST;
+                Win32.SetWindowPos(Hwnd, zOrder, 0, 0, 0, 0,
+                    Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
+            }
+        }
+
+        public void UnlinkItemWithoutDestroy(StickerWin item)
+        {
+            Root.Children.Remove(item._stage);
+            Items.Remove(item);
+            if (ReferenceEquals(ActiveItem, item))
+                ActiveItem = Items.Count > 0 ? Items[^1] : null;
+        }
+
+        public void ScheduleDestroyIfEmpty()
+        {
+            if (Items.Count > 0)
+            {
+                PollPassThrough();
+                return;
+            }
+            SetPassThrough(true);
+            Win32.SetCloak(Hwnd, true);
+            Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+            {
+                if (Items.Count == 0 && Hwnd != IntPtr.Zero)
+                    DestroyStage();
+            }));
+        }
+
+        public void DetachItem(StickerWin item)
+        {
+            UnlinkItemWithoutDestroy(item);
+            if (Items.Count == 0)
+                DestroyStage();
+            else
+                PollPassThrough();
+        }
+
+        private void EnsureHitTimer()
+        {
+            if (_hitTimer == null)
+            {
+                _hitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+                _hitTimer.Tick += (_, _) => PollPassThrough();
+            }
+            if (!_hitTimer.IsEnabled)
+                _hitTimer.Start();
+            PollPassThrough();
+        }
+
+        public StickerWin? HitVisibleItem(Win32.POINT pt)
+        {
+            for (int i = Items.Count - 1; i >= 0; i--)
+            {
+                var it = Items[i];
+                if (it._closing || it._cloakedWaiting) continue;
+                if (it.IsScreenPointInInteractiveBounds(pt))
+                    return it;
+            }
+            return null;
+        }
+
+        public void PollPassThrough()
+        {
+            if (Hwnd == IntPtr.Zero || !HostUncloaked) return;
+
+            for (int i = Items.Count - 1; i >= 0; i--)
+            {
+                var it = Items[i];
+                if (!it._closing && !it._cloakedWaiting && (it._dragMode != 0 || it._rightArmed || it._morphing))
+                {
+                    SetPassThrough(false);
+                    return;
+                }
+            }
+
+            StickerWin? hit = null;
+            if (Win32.GetCursorPos(out var pt))
+            {
+                // If this is the non-topmost host and a topmost sticker covers pt, yield to topmost host
+                bool occludedByTopBand = !_isTopBand && TopHost is { HostUncloaked: true } th && th.HitVisibleItem(pt) != null;
+                if (!occludedByTopBand)
+                    hit = HitVisibleItem(pt);
+            }
+
+            SetPassThrough(hit == null);
+
+            if (hit != null && !hit._islandsOpen && !hit._morphing && hit._dragMode == 0)
+                hit.NotifyHoverActivity();
+
+            for (int i = Items.Count - 1; i >= 0; i--)
+            {
+                var it = Items[i];
+                if (!ReferenceEquals(it, hit) && it._islandsOpen && !it.IsContextMenuOpen && it._dragMode == 0)
+                    it.ScheduleHoverCheck();
+            }
+        }
+
+        public void SetPassThrough(bool pass)
+        {
+            if (Hwnd == IntPtr.Zero || _isPassThrough == pass) return;
+            _isPassThrough = pass;
+            long ex = Win32.GetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE).ToInt64();
+            long want = ex | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_LAYERED;
+            want = pass ? (want | Win32.WS_EX_TRANSPARENT) : (want & ~Win32.WS_EX_TRANSPARENT);
+            if (want != ex)
+            {
+                bool addedLayered = (ex & Win32.WS_EX_LAYERED) == 0;
+                Win32.SetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE, new IntPtr(want));
+                if (addedLayered)
+                    Win32.SetLayeredWindowAttributes(Hwnd, 0, 255, Win32.LWA_ALPHA);
+            }
+        }
+
+        private void OnStagePreviewKeyDown(object sender, KeyEventArgs e)
+        {
+            StickerWin? target = null;
+            if (Win32.GetCursorPos(out var pt))
+                target = HitVisibleItem(pt);
+            target ??= ActiveItem ?? (Items.Count > 0 ? Items[^1] : null);
+            if (target == null || target._closing) return;
+
+            if (e.Key == Key.Escape)
+            {
+                e.Handled = true;
+                if (target.IsContextMenuOpen)
+                    target.CloseContextMenu();
+                else
+                    target.AnimateClose();
+            }
+            else if (e.Key == Key.W && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                e.Handled = true;
+                target.AnimateClose();
+            }
+            else if (e.Key == Key.C && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
+            {
+                e.Handled = true;
+                target.CopyCroppedSticker();
+            }
+        }
+
+        private void DestroyStage()
+        {
+            _hitTimer?.Stop();
+            if (ReferenceEquals(TopHost, this)) TopHost = null;
+            if (ReferenceEquals(NormalHost, this)) NormalHost = null;
+
+            if (Hwnd != IntPtr.Zero && _origWndProc != IntPtr.Zero)
+            {
+                Win32.SetWindowLongPtr(Hwnd, Win32.GWLP_WNDPROC, _origWndProc);
+                _origWndProc = IntPtr.Zero;
+            }
+            _subProcDel = null;
+            Root.Children.Clear();
+            try { Close(); } catch { }
+            Hwnd = IntPtr.Zero;
+            App.TryInst?.NotifyActivity();
+        }
+    }
+
+    private static StickerStageHost? TopHost;
+    private static StickerStageHost? NormalHost;
     private static readonly List<StickerWin> Active = new();
+
+    private static StickerStageHost GetOrCreateStage(bool pinTop, int refPxX, int refPxY)
+    {
+        if (pinTop)
+        {
+            if (TopHost == null || TopHost.Hwnd == IntPtr.Zero)
+                TopHost = new StickerStageHost(isTopBand: true, refPxX, refPxY);
+            return TopHost;
+        }
+        else
+        {
+            if (NormalHost == null || NormalHost.Hwnd == IntPtr.Zero)
+                NormalHost = new StickerStageHost(isTopBand: false, refPxX, refPxY);
+            return NormalHost;
+        }
+    }
 
     private const double SideGutterDip = 52.0;
     private const double VertGutterDip = 22.0;
@@ -38,14 +489,12 @@ internal sealed partial class StickerWin : Window
         return br;
     }
 
-    // Pre-bakes a 72x72 (20KB) analytical Gaussian rounded-rect drop shadow once per process:
-    // renders as 9 hardware D3D9 textured quads at 260Hz with zero pixel shaders, zero RT allocations, and zero Mach banding!
     private static BitmapSource BakeGaussianShadowNineSlice()
     {
         const int sz = 72;
         const double cx = 36.0;
-        const double cy = 38.5; // +2.5px downward directional offset (270 deg)
-        const double halfInner = 11.0; // box [18..54] with corner radius 7 -> 18 - 7 = 11
+        const double cy = 38.5;
+        const double halfInner = 11.0;
         const double rad = 7.0;
         const double sigma = 5.0;
         const double maxOpacity = 0.30;
@@ -62,11 +511,10 @@ internal sealed partial class StickerWin : Window
                 double outY = Math.Max(qy, 0.0);
                 double sdf = Math.Sqrt(outX * outX + outY * outY) + Math.Min(Math.Max(qx, qy), 0.0) - rad;
 
-                // Accurate normal CDF approximation Phi(-sdf / sigma)
                 double z = sdf / sigma;
                 double cdf = 1.0 / (1.0 + Math.Exp(1.702 * z));
                 byte a = (byte) Math.Clamp((int) Math.Round(255.0 * maxOpacity * cdf), 0, 255);
-                px[(y * sz + x) * 4 + 3] = a; // premultiplied black (B=0, G=0, R=0, A=a)
+                px[(y * sz + x) * 4 + 3] = a;
             }
         }
 
@@ -114,11 +562,11 @@ internal sealed partial class StickerWin : Window
         return g;
     }
 
-    public IntPtr Hwnd { get; private set; }
-    private IntPtr _origWndProc;
-    private Win32.WndProcDelegate? _subProcDel;
-    private DispatcherTimer? _gutterHitTimer;
-    private bool _isPassThrough;
+    private StickerStageHost _host = null!;
+    public IntPtr Hwnd => _host?.Hwnd ?? IntPtr.Zero;
+    private int _winPxX => _host.WinPxX;
+    private int _winPxY => _host.WinPxY;
+
     private int _cachedWorkL, _cachedWorkT, _cachedWorkR = 999999, _cachedWorkB = 999999;
     private bool _hasCachedWork;
 
@@ -138,7 +586,6 @@ internal sealed partial class StickerWin : Window
     private readonly RotateTransform _wobbleRot = new(0);
     private readonly TranslateTransform _wobbleTr = new(0, 0);
 
-    // Source-pixel crop rectangle inside [0.._imgPxW] x [0.._imgPxH] and screen-pixel zoom factor
     private Rect _crop;
     private double _scale = 1.0;
     private int _borderDip;
@@ -146,14 +593,10 @@ internal sealed partial class StickerWin : Window
     private bool _locked;
     private bool _closing;
     private bool _cloakedWaiting;
+    private long _suppressMenuDeactivateUntil;
 
-    // Live screen-pixel coordinates of the visible card and stationary stage HWND bounds
     private int _cardPxX, _cardPxY;
-    private int _winPxX, _winPxY, _winPxW, _winPxH;
-    private bool _stageInitialized;
-    private bool _coversVirtualDesktop;
 
-    // Direct toolbar pin entrance wobble state
     private bool _morphing;
     private long _morphStartTicks;
     private Rect _morphStartDip;
@@ -161,7 +604,6 @@ internal sealed partial class StickerWin : Window
     private bool _morphVertical;
     private double _morphTiltSign;
 
-    // Smooth 260Hz inner wheel-zoom interpolation state
     private bool _innerZoomTicking;
     private long _innerZoomLastTicks;
     private double _targetInnerScale;
@@ -169,23 +611,20 @@ internal sealed partial class StickerWin : Window
     private double _zoomAnchorUx, _zoomAnchorUy;
     private double _zoomFixedViewPxW, _zoomFixedViewPxH;
 
-    // Smooth 260Hz outer Ctrl+Wheel card-zoom interpolation state (pure D3D9 Canvas layout on stationary stage)
     private bool _outerZoomTicking;
     private long _outerZoomLastTicks;
     private double _targetOuterScale;
     private double _curOuterCardX, _curOuterCardY;
     private double _targetOuterCardX, _targetOuterCardY;
 
-    // Smooth 260Hz MD3 Emphasized Decelerate 100% crop & zoom reset state
     private bool _resetTicking;
     private long _resetStartTicks;
     private double _resetScale0;
     private double _resetCardX0, _resetCardY0, _resetCardX1, _resetCardY1;
     private double _resetViewW0, _resetViewH0, _resetOffX0, _resetOffY0;
 
-    // Mouse interaction state: 0=none, 1=moveWin, 2=cropEdge, 3=panInner
     private int _dragMode;
-    private int _cropDir; // 0=NW,1=N,2=NE,3=E,4=SE,5=S,6=SW,7=W
+    private int _cropDir;
     private Point _downStageDip;
     private double _origCardDipX, _origCardDipY;
     private int _origCardPxX, _origCardPxY;
@@ -202,22 +641,6 @@ internal sealed partial class StickerWin : Window
         _crop = new Rect(0, 0, _imgPxW, _imgPxH);
         _borderDip = Math.Clamp(App.TryInst?.Config.StickerBorderSize ?? 4, 0, 16);
 
-        Title = "ScreenSlop Sticker";
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = false; // Direct D3D9 swapchain (260Hz GPU flip via DwmExtendFrameIntoClientArea, zero ULW CPU readback!)
-        OverridesDefaultStyle = true;
-        Template = CreateBareWindowTemplate();
-        Background = null;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        Topmost = true;
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        SnapsToDevicePixels = false;
-        UseLayoutRounding = false;
-        TextOptions.SetTextFormattingMode(this, TextFormattingMode.Display);
-        TextOptions.SetTextRenderingMode(this, TextRenderingMode.Grayscale);
-
-        // 9-slice analytical Gaussian shadow (18 GPU triangles, 0ms shader cost at 260Hz, smooth continuous penumbra)
         _shadowGrid = BuildNineSliceShadowGrid(outsetDip: 17.0, cornerSliceDip: 23.0, opacity: 1.0);
 
         _imgElem = new Image
@@ -265,9 +688,7 @@ internal sealed partial class StickerWin : Window
         };
         _stage.Children.Add(_cardUnit);
         BuildSideIslandsAndMenu();
-        Content = _stage;
-
-        WireMouseAndKeys();
+        WireMouse();
     }
 
     public static void ComputeToastStickerPlacement(
@@ -299,7 +720,7 @@ internal sealed partial class StickerWin : Window
         targetCardGlobalPx = new PxRect(cx, cy, cardWpx, cardHpx);
     }
 
-    // Pre-spawns a fully rendered, DWM-cloaked StickerWin at exact target coordinates for 0.000px mesh settle handoff
+    // Pre-stages a hidden sticker item on the shared stationary stage (0 extra HWND swapchains for stickers #2..#N!)
     public static StickerWin SpawnCloakedAtTarget(
         BitmapSource bmp,
         double targetScale,
@@ -307,6 +728,7 @@ internal sealed partial class StickerWin : Window
         double monScale,
         NameFmt.CaptureMeta? meta = null)
     {
+        _ = monScale;
         if (!bmp.IsFrozen && bmp.CanFreeze) bmp.Freeze();
 
         var win = new StickerWin(bmp, meta)
@@ -316,44 +738,29 @@ internal sealed partial class StickerWin : Window
             _cardPxY = targetCardGlobalPx.Y,
             _cloakedWaiting = true
         };
+        win._stage.Visibility = Visibility.Hidden;
+
+        var host = GetOrCreateStage(pinTop: true, targetCardGlobalPx.X + targetCardGlobalPx.W / 2, targetCardGlobalPx.Y + targetCardGlobalPx.H / 2);
+        win._host = host;
+        host.AttachItem(win);
         Active.Add(win);
 
-        win.Left = targetCardGlobalPx.X / Math.Max(0.5, monScale);
-        win.Top = targetCardGlobalPx.Y / Math.Max(0.5, monScale);
-        win.Width = 64;
-        win.Height = 64;
-
-        win.Hwnd = new WindowInteropHelper(win).EnsureHandle();
-        Win32.SetCloak(win.Hwnd, true);
-        win.SetGutterPassThrough(true);
-        win.Show();
-        win.InitStationaryStageOnMonitor(targetCardGlobalPx.X + targetCardGlobalPx.W / 2, targetCardGlobalPx.Y + targetCardGlobalPx.H / 2);
         win.SyncRestingLayoutAndWindow();
-        win.UpdateLayout();
-        win.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        host.UpdateLayout();
+        host.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
         return win;
-    }
-
-    private static ControlTemplate CreateBareWindowTemplate()
-    {
-        var tpl = new ControlTemplate(typeof(Window))
-        {
-            VisualTree = new FrameworkElementFactory(typeof(ContentPresenter))
-        };
-        tpl.Seal();
-        return tpl;
     }
 
     public void RevealFromCloak()
     {
-        if (_closing || Hwnd == IntPtr.Zero) return;
+        if (_closing || _host == null || _host.Hwnd == IntPtr.Zero) return;
         _cloakedWaiting = false;
+        _stage.Visibility = Visibility.Visible;
         SyncRestingLayoutAndWindow();
-        UpdateLayout();
-        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
-        Win32.SetCloak(Hwnd, false);
+        _host.UpdateLayout();
+        _host.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        _host.EnsureUncloaked();
         Win32.DwmFlush();
-        EnsureGutterHitTimer();
     }
 
     public static void Spawn(
@@ -390,21 +797,65 @@ internal sealed partial class StickerWin : Window
             s.ApplyStickerTheme(dark);
     }
 
-    // Stickers are ALWAYS visible & edge-snappable in new screenshots (exclude padded shadow HWND, register tight card rect!)
     public static void CollectSnapInfo(HashSet<IntPtr> excludeHwnds, List<PxRect>? priorityLocalRects, int vx, int vy)
     {
+        if (TopHost is { Hwnd: var th } && th != IntPtr.Zero) excludeHwnds.Add(th);
+        if (NormalHost is { Hwnd: var nh } && nh != IntPtr.Zero) excludeHwnds.Add(nh);
+
+        if (priorityLocalRects == null) return;
         for (int i = Active.Count - 1; i >= 0; i--)
         {
             var s = Active[i];
-            if (s._closing || s._cloakedWaiting || !s.IsVisible) continue;
-            if (s.Hwnd != IntPtr.Zero)
-                excludeHwnds.Add(s.Hwnd);
-
-            if (priorityLocalRects == null) continue;
+            if (s._closing || s._cloakedWaiting) continue;
             var rc = s.GetVisibleCardGlobalPx();
             if (!rc.Empty)
                 priorityLocalRects.Add(new PxRect(rc.X - vx, rc.Y - vy, rc.W, rc.H));
         }
+    }
+
+    private void RebindStageHostForTopmost()
+    {
+        if (_closing) return;
+
+        bool wasMenuOpen = IsContextMenuOpen;
+        if (wasMenuOpen)
+            _suppressMenuDeactivateUntil = Stopwatch.GetTimestamp() + Stopwatch.Frequency / 4;
+
+        var oldHost = _host;
+        var newHost = GetOrCreateStage(_pinTop, _cardPxX + 32, _cardPxY + 32);
+        if (ReferenceEquals(oldHost, newHost)) return;
+
+        if (_ctxPopup != null)
+        {
+            _ctxPopup.IsOpen = false;
+            _ctxPopup = null; // drop old HwndSource owner binding so closing empty oldHost never ForceCloses PopupRoot!
+        }
+
+        // Detach visual from oldHost BEFORE adding to newHost so WPF VisualCollection never throws "already a child of another Visual"
+        oldHost?.UnlinkItemWithoutDestroy(this);
+
+        _host = newHost;
+        newHost.AttachItem(this);
+        SyncRestingLayoutAndWindow();
+        newHost.UpdateLayout();
+        newHost.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        newHost.EnsureUncloaked();
+
+        if (wasMenuOpen)
+        {
+            EnsureContextMenuBuilt();
+            ApplyStickerTheme(App.TryInst?.IsDarkTheme ?? true);
+            ApplyStickerLang();
+            SyncMenuState();
+            newHost.Activate();
+            newHost.Focus();
+            newHost.ActiveItem = this;
+            if (_ctxPopup != null)
+                _ctxPopup.IsOpen = true;
+        }
+
+        // Defer closing empty oldHost until after current Button.Click / input stack finishes unwinding
+        oldHost?.ScheduleDestroyIfEmpty();
     }
 
     private PxRect GetVisibleCardGlobalPx()
@@ -416,90 +867,7 @@ internal sealed partial class StickerWin : Window
         return new PxRect(_cardPxX, _cardPxY, wPx, hPx);
     }
 
-    protected override void OnSourceInitialized(EventArgs e)
-    {
-        base.OnSourceInitialized(e);
-        Hwnd = new WindowInteropHelper(this).Handle;
-        var src = HwndSource.FromHwnd(Hwnd);
-        if (src != null)
-        {
-            if (src.CompositionTarget != null)
-                src.CompositionTarget.BackgroundColor = Colors.Transparent;
-            src.AddHook(StickerWndProc);
-        }
-
-        // Strip all Win32 non-client frame/caption bits so client area == 100% of HWND rect
-        const long stripFrameMask = 0x00C00000L | 0x00040000L | 0x00800000L | 0x00400000L | 0x00080000L;
-        long st = Win32.GetWindowLongPtr(Hwnd, Win32.GWL_STYLE).ToInt64();
-        Win32.SetWindowLongPtr(Hwnd, Win32.GWL_STYLE, new IntPtr((st & ~stripFrameMask) | Win32.WS_POPUP));
-
-        _subProcDel = SubWndProc;
-        _origWndProc = Win32.SetWindowLongPtr(Hwnd, Win32.GWLP_WNDPROC, Marshal.GetFunctionPointerForDelegate(_subProcDel));
-
-        long ex = Win32.GetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE).ToInt64();
-        Win32.SetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE, new IntPtr(ex | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_LAYERED));
-        Win32.SetLayeredWindowAttributes(Hwnd, 0, 255, Win32.LWA_ALPHA);
-
-        int noBackdrop = Win32.DWMSBT_NONE;
-        Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_SYSTEMBACKDROP_TYPE, ref noBackdrop, sizeof(int));
-        int noRound = Win32.DWMWCP_DONOTROUND;
-        Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref noRound, sizeof(int));
-        int noBorder = Win32.DWMWA_COLOR_NONE;
-        Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_BORDER_COLOR, ref noBorder, sizeof(int));
-        int ncDis = Win32.DWMNCRP_DISABLED;
-        Win32.DwmSetWindowAttribute(Hwnd, Win32.DWMWA_NCRENDERING_POLICY, ref ncDis, sizeof(int));
-
-        var margins = new Win32.MARGINS { Left = -1, Right = -1, Top = -1, Bottom = -1 };
-        Win32.DwmExtendFrameIntoClientArea(Hwnd, ref margins);
-    }
-
-    private unsafe IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
-    {
-        IntPtr res = Win32.CallWindowProcW(_origWndProc, hwnd, msg, wParam, lParam);
-        if (msg == Win32.WM_STYLECHANGING && wParam.ToInt64() == Win32.GWL_EXSTYLE && lParam != IntPtr.Zero)
-        {
-            var ss = (Win32.STYLESTRUCT*) lParam;
-            ss->styleNew |= (uint) Win32.WS_EX_LAYERED;
-        }
-        return res;
-    }
-
-    private IntPtr StickerWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (msg == Win32.WM_NCCALCSIZE && wParam != IntPtr.Zero)
-        {
-            handled = true;
-            return IntPtr.Zero;
-        }
-        if (msg == Win32.WM_DPICHANGED && lParam != IntPtr.Zero)
-        {
-            Dispatcher.BeginInvoke(new Action(() =>
-            {
-                if (!_closing && !_morphing)
-                {
-                    StopResetAnim();
-                    StopOuterZoomAnim(syncResting: false);
-                    SyncRestingLayoutAndWindow();
-                }
-            }));
-            handled = true;
-            return IntPtr.Zero;
-        }
-        return IntPtr.Zero;
-    }
-
-    private void EnsureGutterHitTimer()
-    {
-        if (_closing) return;
-        if (_gutterHitTimer == null)
-        {
-            _gutterHitTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-            _gutterHitTimer.Tick += (_, _) => PollGutterPassThrough();
-        }
-        if (!_gutterHitTimer.IsEnabled)
-            _gutterHitTimer.Start();
-        PollGutterPassThrough();
-    }
+    internal double WinScale() => _host?.Scale() ?? 1.0;
 
     internal bool IsScreenPointInInteractiveBounds(Win32.POINT pt)
     {
@@ -527,22 +895,7 @@ internal sealed partial class StickerWin : Window
     }
 
     internal bool IsCursorInInteractiveBounds()
-        => Win32.GetCursorPos(out var pt) && !IsOccludedByFrontSticker(pt) && IsScreenPointInInteractiveBounds(pt);
-
-    private bool IsOccludedByFrontSticker(Win32.POINT pt)
-    {
-        int myIdx = Active.IndexOf(this);
-        if (myIdx < 0) return false;
-        for (int i = myIdx + 1; i < Active.Count; i++)
-        {
-            var above = Active[i];
-            if (above._closing || above._cloakedWaiting || !above.IsVisible) continue;
-            if (_pinTop && !above._pinTop) continue;
-            if (above.IsScreenPointInInteractiveBounds(pt))
-                return true;
-        }
-        return false;
-    }
+        => Win32.GetCursorPos(out var pt) && ReferenceEquals(_host?.HitVisibleItem(pt), this);
 
     private void RaiseToFrontOfStickerBand()
     {
@@ -552,71 +905,7 @@ internal sealed partial class StickerWin : Window
             Active.RemoveAt(idx);
             Active.Add(this);
         }
-        if (Hwnd != IntPtr.Zero)
-        {
-            IntPtr zOrder = _pinTop ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST;
-            Win32.SetWindowPos(Hwnd, zOrder, 0, 0, 0, 0,
-                Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
-        }
-    }
-
-    private void PollGutterPassThrough()
-    {
-        if (_closing || _cloakedWaiting || Hwnd == IntPtr.Zero) return;
-
-        bool interactive = _dragMode != 0 || _rightArmed || _morphing || IsCursorInInteractiveBounds();
-        SetGutterPassThrough(!interactive);
-
-        if (interactive)
-        {
-            if (!_islandsOpen && !_morphing && _dragMode == 0)
-                NotifyHoverActivity();
-        }
-        else if (_islandsOpen && !IsContextMenuOpen && _dragMode == 0)
-        {
-            ScheduleHoverCheck();
-        }
-    }
-
-    private void SetGutterPassThrough(bool pass)
-    {
-        if (Hwnd == IntPtr.Zero || _isPassThrough == pass) return;
-        _isPassThrough = pass;
-        long ex = Win32.GetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE).ToInt64();
-        long want = ex | Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_LAYERED;
-        want = pass ? (want | Win32.WS_EX_TRANSPARENT) : (want & ~Win32.WS_EX_TRANSPARENT);
-        if (want != ex)
-        {
-            bool addedLayered = (ex & Win32.WS_EX_LAYERED) == 0;
-            Win32.SetWindowLongPtr(Hwnd, Win32.GWL_EXSTYLE, new IntPtr(want));
-            if (addedLayered)
-                Win32.SetLayeredWindowAttributes(Hwnd, 0, 255, Win32.LWA_ALPHA);
-        }
-    }
-
-    protected override void OnClosing(CancelEventArgs e)
-    {
-        _gutterHitTimer?.Stop();
-        StopMorph();
-        StopResetAnim();
-        StopInnerZoomAnim();
-        StopOuterZoomAnim(syncResting: false);
-        StopHoverCheckTimer();
-        CloseContextMenu();
-        if (Hwnd != IntPtr.Zero && _origWndProc != IntPtr.Zero)
-        {
-            Win32.SetWindowLongPtr(Hwnd, Win32.GWLP_WNDPROC, _origWndProc);
-            _origWndProc = IntPtr.Zero;
-        }
-        _subProcDel = null;
-        Active.Remove(this);
-        base.OnClosing(e);
-    }
-
-    internal double WinScale()
-    {
-        var dpi = VisualTreeHelper.GetDpi(this);
-        return dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+        _host?.BringToFront(this);
     }
 
     private double FrameExtraDip() => _borderDip > 0 ? (_borderDip + 1.0) * 2.0 : 2.0;
@@ -662,7 +951,6 @@ internal sealed partial class StickerWin : Window
         Canvas.SetLeft(_imgElem, -(_crop.X * _scale) / ws);
         Canvas.SetTop(_imgElem, -(_crop.Y * _scale) / ws);
 
-        // Keep hardware D3D9 mipmapped HighQuality constant below 2.25x so start/end of wheel zoom never flashes a mipmap mode toggle
         var targetMode = _scale >= 2.25 ? BitmapScalingMode.NearestNeighbor : BitmapScalingMode.HighQuality;
         if (RenderOptions.GetBitmapScalingMode(_imgElem) != targetMode)
             RenderOptions.SetBitmapScalingMode(_imgElem, targetMode);
@@ -687,85 +975,12 @@ internal sealed partial class StickerWin : Window
         }
     }
 
-    private void InitStationaryStageOnMonitor(int refPxX, int refPxY)
-    {
-        if (Hwnd == IntPtr.Zero) return;
-
-        int monL = 0, monT = 0;
-        int monW = Math.Max(320, Win32.GetSystemMetrics(Win32.SM_CXSCREEN));
-        int monH = Math.Max(240, Win32.GetSystemMetrics(Win32.SM_CYSCREEN));
-
-        var pt = new Win32.POINT { X = refPxX, Y = refPxY };
-        IntPtr hMon = Win32.MonitorFromPoint(pt, Win32.MONITOR_DEFAULTTONEAREST);
-        var mi = new Win32.MONITORINFO { cbSize = Marshal.SizeOf<Win32.MONITORINFO>() };
-        if (hMon != IntPtr.Zero && Win32.GetMonitorInfo(hMon, ref mi))
-        {
-            monL = mi.rcMonitor.Left;
-            monT = mi.rcMonitor.Top;
-            monW = Math.Max(64, mi.rcMonitor.W);
-            monH = Math.Max(64, mi.rcMonitor.H);
-            _cachedWorkL = mi.rcWork.Left;
-            _cachedWorkT = mi.rcWork.Top;
-            _cachedWorkR = mi.rcWork.Right;
-            _cachedWorkB = mi.rcWork.Bottom;
-            _hasCachedWork = true;
-        }
-
-        int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
-        int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
-        int vw = Math.Max(64, Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN));
-        int vh = Math.Max(64, Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN));
-
-        _winPxX = monL;
-        _winPxY = monT;
-        _winPxW = monW;
-        _winPxH = monH;
-        _stageInitialized = true;
-        _coversVirtualDesktop = (vx == monL && vy == monT && vw == monW && vh == monH);
-
-        IntPtr zOrder = _pinTop ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST;
-        Win32.SetWindowPos(Hwnd, zOrder, _winPxX, _winPxY, _winPxW, _winPxH,
-            Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
-    }
-
-    // Expands stage HWND to multi-monitor virtual desktop ONLY if user actually drags/scales sticker across a monitor seam
     private void EnsureStageCoversBoundsIfMultiMonitor(double cardXpx, double cardYpx, double cardWpx, double cardHpx, double ws)
-    {
-        if (!_stageInitialized)
-        {
-            InitStationaryStageOnMonitor((int) Math.Round(cardXpx + cardWpx * 0.5), (int) Math.Round(cardYpx + cardHpx * 0.5));
-            return;
-        }
-
-        if (_coversVirtualDesktop || Hwnd == IntPtr.Zero) return;
-
-        int padXpx = (int) Math.Ceiling(SideGutterDip * ws);
-        int padYpx = (int) Math.Ceiling(VertGutterDip * ws);
-        if (cardXpx - padXpx >= _winPxX &&
-            cardYpx - padYpx >= _winPxY &&
-            cardXpx + cardWpx + padXpx <= _winPxX + _winPxW &&
-            cardYpx + cardHpx + padYpx <= _winPxY + _winPxH)
-            return;
-
-        int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
-        int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
-        int vw = Math.Clamp(Win32.GetSystemMetrics(Win32.SM_CXVIRTUALSCREEN), 64, 8192);
-        int vh = Math.Clamp(Win32.GetSystemMetrics(Win32.SM_CYVIRTUALSCREEN), 64, 8192);
-
-        _winPxX = vx;
-        _winPxY = vy;
-        _winPxW = vw;
-        _winPxH = vh;
-        _coversVirtualDesktop = true;
-
-        IntPtr zOrder = _pinTop ? Win32.HWND_TOPMOST : Win32.HWND_NOTOPMOST;
-        Win32.SetWindowPos(Hwnd, zOrder, _winPxX, _winPxY, _winPxW, _winPxH,
-            Win32.SWP_NOACTIVATE | Win32.SWP_SHOWWINDOW);
-    }
+        => _host?.EnsureCoversBounds(cardXpx, cardYpx, cardWpx, cardHpx, ws);
 
     private void SyncRestingLayoutAndWindow()
     {
-        if (Hwnd == IntPtr.Zero) return;
+        if (_host == null || _host.Hwnd == IntPtr.Zero) return;
 
         double ws = WinScale();
         ApplyCardVisualMetrics(ws);
@@ -822,16 +1037,8 @@ internal sealed partial class StickerWin : Window
             _cardPxY = startGlobalPx.Empty ? workT + 60 : startGlobalPx.Y - halfFrame;
         }
 
-        // Cloak BEFORE Show() so swapchain bootstrap never flashes a single frame!
-        Left = workL / monScale;
-        Top = workT / monScale;
-        Width = 64;
-        Height = 64;
-        Hwnd = new WindowInteropHelper(this).EnsureHandle();
-        Win32.SetCloak(Hwnd, true);
-        SetGutterPassThrough(true);
-        Show();
-        InitStationaryStageOnMonitor(_cardPxX + 32, _cardPxY + 32);
+        _host = GetOrCreateStage(_pinTop, _cardPxX + 32, _cardPxY + 32);
+        _host.AttachItem(this);
 
         double ws = WinScale();
         ApplyCardVisualMetrics(ws);
@@ -840,10 +1047,9 @@ internal sealed partial class StickerWin : Window
         if (!doAnim)
         {
             SyncRestingLayoutAndWindow();
-            UpdateLayout();
-            Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
-            Win32.SetCloak(Hwnd, false);
-            EnsureGutterHitTimer();
+            _host.UpdateLayout();
+            _host.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+            _host.EnsureUncloaked();
             return;
         }
 
@@ -878,10 +1084,9 @@ internal sealed partial class StickerWin : Window
         _morphStartTicks = Stopwatch.GetTimestamp();
         _morphing = true;
         ApplyMorphFrame(0.0);
-        UpdateLayout();
-        Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
-        Win32.SetCloak(Hwnd, false);
-        EnsureGutterHitTimer();
+        _host.UpdateLayout();
+        _host.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
+        _host.EnsureUncloaked();
         CompositionTarget.Rendering += OnMorphFrame;
     }
 
@@ -941,7 +1146,7 @@ internal sealed partial class StickerWin : Window
         Subpx.End(_cardUnit);
     }
 
-    private void WireMouseAndKeys()
+    private void WireMouse()
     {
         _cardUnit.MouseMove += OnCardMouseMove;
         _cardUnit.MouseDown += OnCardMouseDown;
@@ -950,34 +1155,6 @@ internal sealed partial class StickerWin : Window
         _cardUnit.MouseWheel += OnCardMouseWheel;
         _cardUnit.MouseEnter += (_, _) => NotifyHoverActivity();
         _cardUnit.MouseLeave += (_, _) => ScheduleHoverCheck();
-
-        Deactivated += (_, _) =>
-        {
-            CloseContextMenu();
-            ScheduleHoverCheck();
-        };
-
-        PreviewKeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape)
-            {
-                e.Handled = true;
-                if (IsContextMenuOpen)
-                    CloseContextMenu();
-                else
-                    AnimateClose();
-            }
-            else if (e.Key == Key.W && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            {
-                e.Handled = true;
-                AnimateClose();
-            }
-            else if (e.Key == Key.C && Keyboard.Modifiers.HasFlag(ModifierKeys.Control))
-            {
-                e.Handled = true;
-                CopyCroppedSticker();
-            }
-        };
     }
 
     private int HitCropZone(Point ptCard)
@@ -993,15 +1170,15 @@ internal sealed partial class StickerWin : Window
         bool nearT = ptCard.Y <= cornerTol;
         bool nearB = ptCard.Y >= h - cornerTol;
 
-        if (nearL && nearT) return 0; // NW
-        if (nearR && nearT) return 2; // NE
-        if (nearR && nearB) return 4; // SE
-        if (nearL && nearB) return 6; // SW
+        if (nearL && nearT) return 0;
+        if (nearR && nearT) return 2;
+        if (nearR && nearB) return 4;
+        if (nearL && nearB) return 6;
 
-        if (ptCard.Y <= edgeTol) return 1;      // N
-        if (ptCard.X >= w - edgeTol) return 3;  // E
-        if (ptCard.Y >= h - edgeTol) return 5;  // S
-        if (ptCard.X <= edgeTol) return 7;      // W
+        if (ptCard.Y <= edgeTol) return 1;
+        if (ptCard.X >= w - edgeTol) return 3;
+        if (ptCard.Y >= h - edgeTol) return 5;
+        if (ptCard.X <= edgeTol) return 7;
         return -1;
     }
 
@@ -1021,11 +1198,10 @@ internal sealed partial class StickerWin : Window
         bool menuWasOpen = IsContextMenuOpen;
         CloseContextMenu();
         RaiseToFrontOfStickerBand();
-        Focus();
+        _host.Focus();
 
         if (e.ChangedButton == MouseButton.Right)
         {
-            // Arm right-click menu for MouseRightButtonUp so releasing right button NEVER dismisses the popup!
             Win32.GetCursorPos(out _rightDownScreenPt);
             _rightArmed = true;
             _cardUnit.CaptureMouse();
@@ -1035,7 +1211,6 @@ internal sealed partial class StickerWin : Window
 
         if (menuWasOpen && e.ChangedButton == MouseButton.Left)
         {
-            // First left-click outside an open context menu dismisses the menu cleanly without nudging the sticker
             e.Handled = true;
             return;
         }
@@ -1052,7 +1227,7 @@ internal sealed partial class StickerWin : Window
         if (_outerZoomTicking)
             StopOuterZoomAnim(syncResting: false);
 
-        _downStageDip = e.GetPosition(_stage);
+        _downStageDip = e.GetPosition(_host.Root);
 
         if (e.ChangedButton == MouseButton.Middle)
         {
@@ -1116,8 +1291,7 @@ internal sealed partial class StickerWin : Window
             return;
         }
 
-        // Message-synchronized DIP delta on the stationary _stage (zero moving-HWND feedback loop, sub-pixel exact!)
-        Point curStageDip = e.GetPosition(_stage);
+        Point curStageDip = e.GetPosition(_host.Root);
         double dxDip = curStageDip.X - _downStageDip.X;
         double dyDip = curStageDip.Y - _downStageDip.Y;
         double ws = WinScale();
@@ -1135,7 +1309,7 @@ internal sealed partial class StickerWin : Window
 
             int cardWpx = Math.Max(16, (int) Math.Round(_cardUnit.Width * ws));
             int cardHpx = Math.Max(16, (int) Math.Round(_cardUnit.Height * ws));
-            if (!_coversVirtualDesktop)
+            if (!_host.CoversVirtualDesktop)
             {
                 EnsureStageCoversBoundsIfMultiMonitor(_curOuterCardX, _curOuterCardY, cardWpx, cardHpx, ws);
                 cardLeftDip = (_curOuterCardX - _winPxX) / ws;
@@ -1151,7 +1325,6 @@ internal sealed partial class StickerWin : Window
 
         if (_dragMode == 3)
         {
-            // Middle-button drag: pan image offset inside the fixed cropped viewport frame
             double maxX = Math.Max(0.0, _imgPxW - _origCrop.Width);
             double maxY = Math.Max(0.0, _imgPxH - _origCrop.Height);
             double nx = Math.Clamp(_origCrop.X - dxPx / _scale, 0.0, maxX);
@@ -1263,7 +1436,6 @@ internal sealed partial class StickerWin : Window
 
         if (wholeSticker)
         {
-            // Ctrl + Wheel: smooth 260Hz sub-pixel scale of entire sticker card proportionally around cursor
             StopInnerZoomAnim();
 
             double baseScale = _outerZoomTicking ? _targetOuterScale : _scale;
@@ -1281,7 +1453,7 @@ internal sealed partial class StickerWin : Window
             double curCardW = Math.Max(8.0 * ws, _crop.Width * _scale) + frameExPx;
             double curCardH = Math.Max(8.0 * ws, _crop.Height * _scale) + frameExPx;
 
-            Point stagePt = e.GetPosition(_stage);
+            Point stagePt = e.GetPosition(_host.Root);
             double curScreenX = _winPxX + stagePt.X * ws;
             double curScreenY = _winPxY + stagePt.Y * ws;
             double anchorRatioX = curCardW > 1.0 ? Math.Clamp((curScreenX - _curOuterCardX) / curCardW, 0.0, 1.0) : 0.5;
@@ -1293,7 +1465,6 @@ internal sealed partial class StickerWin : Window
             double targetCardW = Math.Max(8.0 * ws, _crop.Width * nextTarget) + frameExPx;
             double targetCardH = Math.Max(8.0 * ws, _crop.Height * nextTarget) + frameExPx;
 
-            // Pre-round final resting coordinates up front so sub-pixel glide lands on exact integer pixels with 0.00px end-snap
             _targetOuterScale = nextTarget;
             _targetOuterCardX = Math.Round(anchorScreenX - targetCardW * anchorRatioX);
             _targetOuterCardY = Math.Round(anchorScreenY - targetCardH * anchorRatioY);
@@ -1326,7 +1497,6 @@ internal sealed partial class StickerWin : Window
             if (_outerZoomTicking)
                 StopOuterZoomAnim(syncResting: false);
 
-            // Default Wheel: fixed outer sticker frame, smooth 260Hz zoom of image detail inside frame around cursor
             Point ptView = e.GetPosition(_viewport);
             double uX = _viewport.Width > 1 ? Math.Clamp(ptView.X / _viewport.Width, 0.0, 1.0) : 0.5;
             double uY = _viewport.Height > 1 ? Math.Clamp(ptView.Y / _viewport.Height, 0.0, 1.0) : 0.5;
@@ -1580,7 +1750,6 @@ internal sealed partial class StickerWin : Window
 
         double k = Md3EmphasizedEase.EvalDecel(t);
 
-        // Screen-space linear interpolation avoids crop*scale quadratic ballooning and guarantees zero dark-bar overflow!
         double nextScale = Math.Max(MinZoom, _resetScale0 + (1.0 - _resetScale0) * k);
         double nextViewW = _resetViewW0 + (_imgPxW - _resetViewW0) * k;
         double nextViewH = _resetViewH0 + (_imgPxH - _resetViewH0) * k;
@@ -1618,8 +1787,6 @@ internal sealed partial class StickerWin : Window
     {
         if (_closing) return;
         _closing = true;
-        _gutterHitTimer?.Stop();
-        SetGutterPassThrough(true);
         StopMorph();
         StopResetAnim();
         StopInnerZoomAnim();
@@ -1628,6 +1795,7 @@ internal sealed partial class StickerWin : Window
         CloseContextMenu();
         SetIslandsOpen(false, immediate: false);
         Active.Remove(this);
+        _host?.PollPassThrough();
 
         if (!(App.TryInst?.Config.AnimUi ?? true))
         {
@@ -1635,7 +1803,7 @@ internal sealed partial class StickerWin : Window
             return;
         }
 
-        IsHitTestVisible = false;
+        _stage.IsHitTestVisible = false;
         Subpx.Begin(_cardUnit);
         var ease = Md3AccelEase.Shared;
         var dur = TimeSpan.FromMilliseconds(150);
@@ -1643,13 +1811,12 @@ internal sealed partial class StickerWin : Window
         _wobbleSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, 0.90, dur) { EasingFunction = ease });
         var fade = new DoubleAnimation(1.0, 0.0, dur) { EasingFunction = ease };
         fade.Completed += (_, _) => CloseImmediate();
-        _cardUnit.BeginAnimation(OpacityProperty, fade);
+        _cardUnit.BeginAnimation(UIElement.OpacityProperty, fade);
     }
 
     private void CloseImmediate()
     {
         _closing = true;
-        _gutterHitTimer?.Stop();
         StopMorph();
         StopResetAnim();
         StopInnerZoomAnim();
@@ -1657,6 +1824,7 @@ internal sealed partial class StickerWin : Window
         StopHoverCheckTimer();
         CloseContextMenu();
         Active.Remove(this);
-        try { Close(); } catch { }
+        _imgElem.Source = null;
+        _host?.DetachItem(this);
     }
 }

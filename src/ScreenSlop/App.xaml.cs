@@ -92,7 +92,7 @@ public partial class App : Application, INotifyPropertyChanged
         // Preload configured SFX & warm winmm audio driver off-thread immediately so hotkey #1 has 0ms audio stall
         Sfx.Preload(Config.SfxShutter, Config.SfxDone);
 
-        _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+        _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
         _idleTrimTimer.Tick += (_, _) => RunIdleTrim();
 
         bool startHidden = Program.CmdArgs.Contains("--tray") || Config.StartMinimized;

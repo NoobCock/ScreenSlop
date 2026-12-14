@@ -282,7 +282,7 @@ public partial class OutputPage : SettingsPage
         App.Inst.Config.Save();
         _syncingSfx = false;
 
-        Sfx.Play(path);
+        Sfx.ReloadAndPlayExternal(path);
         App.Inst.NotifyActivity();
     }
 }
