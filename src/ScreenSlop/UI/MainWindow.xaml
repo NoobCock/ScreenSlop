@@ -1,210 +1,210 @@
-<Window x:Class="ScreenSlop.MainWindow"
-        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:local="clr-namespace:ScreenSlop"
-        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
-        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
-        mc:Ignorable="d"
-        d:Background="#202020"
-        Title="ScreenSlop"
-        Width="920" Height="625"
-        MinWidth="720" MinHeight="480"
-        WindowStartupLocation="CenterScreen"
-        SnapsToDevicePixels="True"
-        UseLayoutRounding="True"
-        TextOptions.TextFormattingMode="Ideal"
-        TextOptions.TextRenderingMode="ClearType"
-        TextOptions.TextHintingMode="Fixed">
+<Window x:Class="ScreenSlop.UI.MainWindow"
+		xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+		xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+		xmlns:settings="clr-namespace:ScreenSlop.UI.Settings"
+		xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+		xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+		mc:Ignorable="d"
+		d:Background="#202020"
+		Title="ScreenSlop"
+		Width="920" Height="625"
+		MinWidth="720" MinHeight="480"
+		WindowStartupLocation="CenterScreen"
+		SnapsToDevicePixels="True"
+		UseLayoutRounding="True"
+		TextOptions.TextFormattingMode="Ideal"
+		TextOptions.TextRenderingMode="ClearType"
+		TextOptions.TextHintingMode="Fixed">
 
-    <Grid x:Name="RootGrid">
-        <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="Auto" />
-            <ColumnDefinition Width="*" />
-        </Grid.ColumnDefinitions>
+	<Grid x:Name="RootGrid">
+		<Grid.ColumnDefinitions>
+			<ColumnDefinition Width="Auto" />
+			<ColumnDefinition Width="*" />
+		</Grid.ColumnDefinitions>
 
-        <!-- 左侧可折叠导航栏 -->
-        <Grid x:Name="NavRail" Grid.Column="0" Width="188">
-            <Grid x:Name="NavHost" Margin="10,10,10,16">
-                <StackPanel x:Name="NavStack">
-                    <Button x:Name="BtnToggleNav" Style="{StaticResource NavToggleBtn}">
-                        <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE700;" FontSize="15" />
-                    </Button>
+		<!-- 左侧可折叠导航栏 -->
+		<Grid x:Name="NavRail" Grid.Column="0" Width="188">
+			<Grid x:Name="NavHost" Margin="10,10,10,16">
+				<StackPanel x:Name="NavStack">
+					<Button x:Name="BtnToggleNav" Style="{StaticResource NavToggleBtn}">
+						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE700;" FontSize="15" />
+					</Button>
 
-                    <RadioButton x:Name="NavCapture" Style="{StaticResource NavPillBtn}" GroupName="Nav" IsChecked="True"
-                                 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtNavCapture" Text="截屏" Margin="13,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </RadioButton>
+					<RadioButton x:Name="NavCapture" Style="{StaticResource NavPillBtn}" GroupName="Nav" IsChecked="True"
+								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavCapture" Text="截屏" Margin="13,0,0,0" VerticalAlignment="Center" />
+						</StackPanel>
+					</RadioButton>
 
-                    <RadioButton x:Name="NavAnnot" Style="{StaticResource NavPillBtn}" GroupName="Nav"
-                                 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE70F;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtNavAnnot" Text="标注与工具" Margin="13,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </RadioButton>
+					<RadioButton x:Name="NavAnnot" Style="{StaticResource NavPillBtn}" GroupName="Nav"
+								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE70F;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavAnnot" Text="标注与工具" Margin="13,0,0,0" VerticalAlignment="Center" />
+						</StackPanel>
+					</RadioButton>
 
-                    <RadioButton x:Name="NavHotkeys" Style="{StaticResource NavPillBtn}" GroupName="Nav"
-                                 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE765;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtNavHotkeys" Text="快捷键" Margin="13,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </RadioButton>
+					<RadioButton x:Name="NavHotkeys" Style="{StaticResource NavPillBtn}" GroupName="Nav"
+								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE765;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavHotkeys" Text="快捷键" Margin="13,0,0,0" VerticalAlignment="Center" />
+						</StackPanel>
+					</RadioButton>
 
-                    <RadioButton x:Name="NavOutput" Style="{StaticResource NavPillBtn}" GroupName="Nav"
-                                 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE74E;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtNavOutput" Text="输出与保存" Margin="13,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </RadioButton>
+					<RadioButton x:Name="NavOutput" Style="{StaticResource NavPillBtn}" GroupName="Nav"
+								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE74E;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavOutput" Text="输出与保存" Margin="13,0,0,0" VerticalAlignment="Center" />
+						</StackPanel>
+					</RadioButton>
 
-                    <RadioButton x:Name="NavGeneral" Style="{StaticResource NavPillBtn}" GroupName="Nav"
-                                 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
-                        <StackPanel Orientation="Horizontal">
-                            <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
-                            <TextBlock x:Name="TxtNavGeneral" Text="外观与常规" Margin="13,0,0,0" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </RadioButton>
-                </StackPanel>
+					<RadioButton x:Name="NavGeneral" Style="{StaticResource NavPillBtn}" GroupName="Nav"
+								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavGeneral" Text="外观与常规" Margin="13,0,0,0" VerticalAlignment="Center" />
+						</StackPanel>
+					</RadioButton>
+				</StackPanel>
 
-                <Border x:Name="NavPill"
-                        Width="3" Height="16" CornerRadius="1.5"
-                        HorizontalAlignment="Left" VerticalAlignment="Top"
-                        Margin="3.5,0,0,0"
-                        Background="{DynamicResource AccentFillColorDefaultBrush}"
-                        IsHitTestVisible="False"
-                        SnapsToDevicePixels="False"
-                        UseLayoutRounding="False"
-                        RenderTransformOrigin="0.5,0.5">
-                    <Border.RenderTransform>
-                        <TransformGroup>
-                            <ScaleTransform x:Name="NavPillScale" ScaleX="1" ScaleY="1" />
-                            <TranslateTransform x:Name="NavPillTrans" Y="52" />
-                        </TransformGroup>
-                    </Border.RenderTransform>
-                </Border>
-            </Grid>
+				<Border x:Name="NavPill"
+						Width="3" Height="16" CornerRadius="1.5"
+						HorizontalAlignment="Left" VerticalAlignment="Top"
+						Margin="3.5,0,0,0"
+						Background="{DynamicResource AccentFillColorDefaultBrush}"
+						IsHitTestVisible="False"
+						SnapsToDevicePixels="False"
+						UseLayoutRounding="False"
+						RenderTransformOrigin="0.5,0.5">
+					<Border.RenderTransform>
+						<TransformGroup>
+							<ScaleTransform x:Name="NavPillScale" ScaleX="1" ScaleY="1" />
+							<TranslateTransform x:Name="NavPillTrans" Y="52" />
+						</TransformGroup>
+					</Border.RenderTransform>
+				</Border>
+			</Grid>
 
-            <Button x:Name="BtnSearch"
-                    Style="{StaticResource NavToggleBtn}"
-                    Width="40" Height="34"
-                    Margin="10,0,0,8"
-                    HorizontalAlignment="Left"
-                    VerticalAlignment="Bottom"
-                    ToolTipService.InitialShowDelay="220">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE721;" FontSize="14" />
-            </Button>
-        </Grid>
+			<Button x:Name="BtnSearch"
+					Style="{StaticResource NavToggleBtn}"
+					Width="40" Height="34"
+					Margin="10,0,0,8"
+					HorizontalAlignment="Left"
+					VerticalAlignment="Bottom"
+					ToolTipService.InitialShowDelay="220">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE721;" FontSize="14" />
+			</Button>
+		</Grid>
 
-        <!-- 左下角可展开搜索输入框（侧栏折叠时悬浮伸展越过侧栏边界） -->
-        <Border x:Name="SearchBarCard"
-                Grid.Column="0" Grid.ColumnSpan="2" Panel.ZIndex="20"
-                HorizontalAlignment="Left" VerticalAlignment="Bottom"
-                Margin="10,0,0,8"
-                Width="40" Height="34"
-                CornerRadius="5"
-                Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
-                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1"
-                ClipToBounds="True"
-                Visibility="Collapsed">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="38" />
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="30" />
-                </Grid.ColumnDefinitions>
+		<!-- 左下角可展开搜索输入框（侧栏折叠时悬浮伸展越过侧栏边界） -->
+		<Border x:Name="SearchBarCard"
+				Grid.Column="0" Grid.ColumnSpan="2" Panel.ZIndex="20"
+				HorizontalAlignment="Left" VerticalAlignment="Bottom"
+				Margin="10,0,0,8"
+				Width="40" Height="34"
+				CornerRadius="5"
+				Background="{DynamicResource SolidBackgroundFillColorTertiaryBrush}"
+				BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+				BorderThickness="1"
+				ClipToBounds="True"
+				Visibility="Collapsed">
+			<Grid>
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="38" />
+					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="30" />
+				</Grid.ColumnDefinitions>
 
-                <Button x:Name="BtnSearchInner"
-                        Grid.Column="0"
-                        Style="{StaticResource NavToggleBtn}"
-                        Width="30" Height="30" Margin="0"
-                        Focusable="False"
-                        HorizontalAlignment="Center" VerticalAlignment="Center">
-                    <TextBlock FontFamily="{StaticResource FluentIcons}"
-                               Text="&#xE721;" FontSize="13.5"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
-                </Button>
+				<Button x:Name="BtnSearchInner"
+						Grid.Column="0"
+						Style="{StaticResource NavToggleBtn}"
+						Width="30" Height="30" Margin="0"
+						Focusable="False"
+						HorizontalAlignment="Center" VerticalAlignment="Center">
+					<TextBlock FontFamily="{StaticResource FluentIcons}"
+							   Text="&#xE721;" FontSize="13.5"
+							   Foreground="{DynamicResource TextFillColorPrimaryBrush}" />
+				</Button>
 
-                <Grid x:Name="SearchInputBody" Grid.Column="1" Grid.ColumnSpan="2">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="30" />
-                    </Grid.ColumnDefinitions>
+				<Grid x:Name="SearchInputBody" Grid.Column="1" Grid.ColumnSpan="2">
+					<Grid.ColumnDefinitions>
+						<ColumnDefinition Width="*" />
+						<ColumnDefinition Width="30" />
+					</Grid.ColumnDefinitions>
 
-                    <Grid Grid.Column="0" Margin="1.5,0,0,0">
-                        <TextBlock x:Name="TxtSearchHint"
-                                   Text="搜索设置..."
-                                   FontSize="13"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   VerticalAlignment="Center"
-                                   IsHitTestVisible="False" />
-                        <TextBox x:Name="TxtSearch"
-                                 Style="{StaticResource BareSearchBox}"
-                                 VerticalAlignment="Center" />
-                    </Grid>
+					<Grid Grid.Column="0" Margin="1.5,0,0,0">
+						<TextBlock x:Name="TxtSearchHint"
+								   Text="搜索设置..."
+								   FontSize="13"
+								   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+								   VerticalAlignment="Center"
+								   IsHitTestVisible="False" />
+						<TextBox x:Name="TxtSearch"
+								 Style="{StaticResource BareSearchBox}"
+								 VerticalAlignment="Center" />
+					</Grid>
 
-                    <Button x:Name="BtnCloseSearch"
-                            Grid.Column="1"
-                            Style="{StaticResource NavToggleBtn}"
-                            Width="26" Height="26" Margin="0"
-                            Focusable="False"
-                            HorizontalAlignment="Center" VerticalAlignment="Center">
-                        <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="10"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
-                    </Button>
-                </Grid>
-            </Grid>
-        </Border>
+					<Button x:Name="BtnCloseSearch"
+							Grid.Column="1"
+							Style="{StaticResource NavToggleBtn}"
+							Width="26" Height="26" Margin="0"
+							Focusable="False"
+							HorizontalAlignment="Center" VerticalAlignment="Center">
+						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="10"
+								   Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+					</Button>
+				</Grid>
+			</Grid>
+		</Border>
 
-        <!-- 右侧固定外框 + 内部轻量胶片浮动容器 -->
-        <Border x:Name="PageFrame"
-                Grid.Column="1"
-                Margin="0,4,0,0"
-                CornerRadius="8,0,0,0"
-                Background="{DynamicResource LayerFillColorDefaultBrush}"
-                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
-                BorderThickness="1,1,0,0"
-                ClipToBounds="True">
-            <Grid x:Name="PageDeck">
-                <ScrollViewer x:Name="ViewCapture" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:CapturePage x:Name="CaptureSettings" />
-                </ScrollViewer>
-                <ScrollViewer x:Name="ViewAnnot" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:AnnotationPage x:Name="AnnotationSettings" />
-                </ScrollViewer>
-                <ScrollViewer x:Name="ViewHotkeys" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:HotkeysPage x:Name="HotkeySettings" />
-                </ScrollViewer>
-                <ScrollViewer x:Name="ViewOutput" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:OutputPage x:Name="OutputSettings" />
-                </ScrollViewer>
-                <ScrollViewer x:Name="ViewGeneral" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <local:GeneralPage x:Name="GeneralSettings" />
-                </ScrollViewer>
+		<!-- 右侧固定外框 + 内部轻量胶片浮动容器 -->
+		<Border x:Name="PageFrame"
+				Grid.Column="1"
+				Margin="0,4,0,0"
+				CornerRadius="8,0,0,0"
+				Background="{DynamicResource LayerFillColorDefaultBrush}"
+				BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+				BorderThickness="1,1,0,0"
+				ClipToBounds="True">
+			<Grid x:Name="PageDeck">
+				<ScrollViewer x:Name="ViewCapture" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<settings:CapturePage x:Name="CaptureSettings" />
+				</ScrollViewer>
+				<ScrollViewer x:Name="ViewAnnot" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<settings:AnnotationPage x:Name="AnnotationSettings" />
+				</ScrollViewer>
+				<ScrollViewer x:Name="ViewHotkeys" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<settings:HotkeysPage x:Name="HotkeySettings" />
+				</ScrollViewer>
+				<ScrollViewer x:Name="ViewOutput" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<settings:OutputPage x:Name="OutputSettings" />
+				</ScrollViewer>
+				<ScrollViewer x:Name="ViewGeneral" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<settings:GeneralPage x:Name="GeneralSettings" />
+				</ScrollViewer>
 
-                <!-- 实时跨页搜索汇总视图 -->
-                <ScrollViewer x:Name="ViewSearch" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="28,22,30,56" MaxWidth="680">
-                        <TextBlock x:Name="HdrSearch" Text="搜索结果" FontSize="22" FontWeight="SemiBold"
-                                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
+				<!-- 实时跨页搜索汇总视图 -->
+				<ScrollViewer x:Name="ViewSearch" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<StackPanel Margin="28,22,30,56" MaxWidth="680">
+						<TextBlock x:Name="HdrSearch" Text="搜索结果" FontSize="22" FontWeight="SemiBold"
+								   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,8" />
 
-                        <StackPanel x:Name="SearchStack" />
+						<StackPanel x:Name="SearchStack" />
 
-                        <TextBlock x:Name="TxtSearchEmpty"
-                                   Text="未找到匹配的设置项"
-                                   FontSize="13.5"
-                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
-                                   Margin="2,24,0,0"
-                                   Visibility="Collapsed" />
-                    </StackPanel>
-                </ScrollViewer>
+						<TextBlock x:Name="TxtSearchEmpty"
+								   Text="未找到匹配的设置项"
+								   FontSize="13.5"
+								   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+								   Margin="2,24,0,0"
+								   Visibility="Collapsed" />
+					</StackPanel>
+				</ScrollViewer>
 
-            </Grid>
-        </Border>
-    </Grid>
+			</Grid>
+		</Border>
+	</Grid>
 </Window>

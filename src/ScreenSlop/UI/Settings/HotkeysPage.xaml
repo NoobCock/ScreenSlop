@@ -1,92 +1,92 @@
-<local:SettingsPage x:Class="ScreenSlop.HotkeysPage"
-                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:local="clr-namespace:ScreenSlop"
-                    Margin="28,22,30,28" MaxWidth="680">
-    <Grid Margin="0,0,0,16">
-        <TextBlock x:Name="HdrHotkeys" Text="快捷键" FontSize="22" FontWeight="SemiBold"
-                   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-        <Button x:Name="BtnResetHk" Content="恢复默认" HorizontalAlignment="Right" VerticalAlignment="Center" />
-    </Grid>
+<local:SettingsPage x:Class="ScreenSlop.UI.Settings.HotkeysPage"
+					xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+					xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+					xmlns:local="clr-namespace:ScreenSlop.UI.Settings"
+					Margin="28,22,30,28" MaxWidth="680">
+	<Grid Margin="0,0,0,16">
+		<TextBlock x:Name="HdrHotkeys" Text="快捷键" FontSize="22" FontWeight="SemiBold"
+				   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+		<Button x:Name="BtnResetHk" Content="恢复默认" HorizontalAlignment="Right" VerticalAlignment="Center" />
+	</Grid>
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="快捷键 热键 区域 窗口 截屏 hotkey shortcut keybind region window">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" FontSize="16"
-                           Width="18" TextAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <TextBlock x:Name="LblHkRegion" Text="区域 / 窗口截屏" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border x:Name="BadgeErrRegion" Background="#28E53935" CornerRadius="4" Padding="8,3" Margin="0,0,8,0"
-                        VerticalAlignment="Center" Visibility="Collapsed">
-                    <TextBlock x:Name="TxtErrRegion" Text="已被占用" Foreground="#EF5350" FontSize="12" />
-                </Border>
-                <Button x:Name="BtnHkRegion" MinWidth="168" Height="32" Margin="0,0,6,0"
-                        FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
-                <Button x:Name="BtnClrRegion" Width="32" Height="32" Padding="0">
-                    <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="11.5" />
-                </Button>
-            </StackPanel>
-        </Grid>
-    </Border>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="快捷键 热键 区域 窗口 截屏 hotkey shortcut keybind region window">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7A8;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblHkRegion" Text="区域 / 窗口截屏" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+				<Border x:Name="BadgeErrRegion" Background="#28E53935" CornerRadius="4" Padding="8,3" Margin="0,0,8,0"
+						VerticalAlignment="Center" Visibility="Collapsed">
+					<TextBlock x:Name="TxtErrRegion" Text="已被占用" Foreground="#EF5350" FontSize="12" />
+				</Border>
+				<Button x:Name="BtnHkRegion" MinWidth="168" Height="32" Margin="0,0,6,0"
+						FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
+				<Button x:Name="BtnClrRegion" Width="32" Height="32" Padding="0">
+					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="11.5" />
+				</Button>
+			</StackPanel>
+		</Grid>
+	</Border>
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="快捷键 热键 直接截取全屏 PrtScn PrintScreen hotkey shortcut fullscreen">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE740;" FontSize="16"
-                           Width="18" TextAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <TextBlock x:Name="LblHkFull" Text="直接截取全屏" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border x:Name="BadgeErrFull" Background="#28E53935" CornerRadius="4" Padding="8,3" Margin="0,0,8,0"
-                        VerticalAlignment="Center" Visibility="Collapsed">
-                    <TextBlock x:Name="TxtErrFull" Text="已被占用" Foreground="#EF5350" FontSize="12" />
-                </Border>
-                <Button x:Name="BtnHkFull" MinWidth="168" Height="32" Margin="0,0,6,0"
-                        FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
-                <Button x:Name="BtnClrFull" Width="32" Height="32" Padding="0">
-                    <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="11.5" />
-                </Button>
-            </StackPanel>
-        </Grid>
-    </Border>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="快捷键 热键 直接截取全屏 PrtScn PrintScreen hotkey shortcut fullscreen">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE740;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblHkFull" Text="直接截取全屏" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+				<Border x:Name="BadgeErrFull" Background="#28E53935" CornerRadius="4" Padding="8,3" Margin="0,0,8,0"
+						VerticalAlignment="Center" Visibility="Collapsed">
+					<TextBlock x:Name="TxtErrFull" Text="已被占用" Foreground="#EF5350" FontSize="12" />
+				</Border>
+				<Button x:Name="BtnHkFull" MinWidth="168" Height="32" Margin="0,0,6,0"
+						FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
+				<Button x:Name="BtnClrFull" Width="32" Height="32" Padding="0">
+					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="11.5" />
+				</Button>
+			</StackPanel>
+		</Grid>
+	</Border>
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="快捷键 热键 截取当前活动窗口 Alt hotkey shortcut active window">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE737;" FontSize="16"
-                           Width="18" TextAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <TextBlock x:Name="LblHkActive" Text="截取当前活动窗口" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Border x:Name="BadgeErrActive" Background="#28E53935" CornerRadius="4" Padding="8,3" Margin="0,0,8,0"
-                        VerticalAlignment="Center" Visibility="Collapsed">
-                    <TextBlock x:Name="TxtErrActive" Text="已被占用" Foreground="#EF5350" FontSize="12" />
-                </Border>
-                <Button x:Name="BtnHkActive" MinWidth="168" Height="32" Margin="0,0,6,0"
-                        FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
-                <Button x:Name="BtnClrActive" Width="32" Height="32" Padding="0">
-                    <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="11.5" />
-                </Button>
-            </StackPanel>
-        </Grid>
-    </Border>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="快捷键 热键 截取当前活动窗口 Alt hotkey shortcut active window">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE737;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblHkActive" Text="截取当前活动窗口" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+				<Border x:Name="BadgeErrActive" Background="#28E53935" CornerRadius="4" Padding="8,3" Margin="0,0,8,0"
+						VerticalAlignment="Center" Visibility="Collapsed">
+					<TextBlock x:Name="TxtErrActive" Text="已被占用" Foreground="#EF5350" FontSize="12" />
+				</Border>
+				<Button x:Name="BtnHkActive" MinWidth="168" Height="32" Margin="0,0,6,0"
+						FontFamily="Cascadia Mono, Consolas, Microsoft YaHei UI" />
+				<Button x:Name="BtnClrActive" Width="32" Height="32" Padding="0">
+					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE711;" FontSize="11.5" />
+				</Button>
+			</StackPanel>
+		</Grid>
+	</Border>
 </local:SettingsPage>

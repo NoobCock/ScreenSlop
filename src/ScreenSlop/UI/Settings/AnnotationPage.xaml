@@ -1,143 +1,143 @@
-<local:SettingsPage x:Class="ScreenSlop.AnnotationPage"
-                    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                    xmlns:local="clr-namespace:ScreenSlop"
-                    Margin="28,22,30,28" MaxWidth="680">
-    <TextBlock x:Name="HdrAnnot" Text="标注与工具" FontSize="22" FontWeight="SemiBold"
-               Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,16" />
+<local:SettingsPage x:Class="ScreenSlop.UI.Settings.AnnotationPage"
+					xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+					xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+					xmlns:local="clr-namespace:ScreenSlop.UI.Settings"
+					Margin="28,22,30,28" MaxWidth="680">
+	<TextBlock x:Name="HdrAnnot" Text="标注与工具" FontSize="22" FontWeight="SemiBold"
+			   Foreground="{DynamicResource TextFillColorPrimaryBrush}" Margin="0,0,0,16" />
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="默认标注颜色 色板 调色 color palette swatch default">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" FontSize="16"
-                           Width="18" TextAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <TextBlock x:Name="LblDefColor" Text="默认标注颜色" FontSize="14"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-            <StackPanel x:Name="PnlDefColors" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" />
-        </Grid>
-    </Border>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="默认标注颜色 色板 调色 color palette swatch default">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblDefColor" Text="默认标注颜色" FontSize="14"
+						   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<StackPanel x:Name="PnlDefColors" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" />
+		</Grid>
+	</Border>
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="默认笔画与图形粗细 线宽 画笔 线条 箭头 框选 stroke thickness width pen line">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE70F;" FontSize="16"
-                           Width="18" TextAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <TextBlock x:Name="LblDefStroke" Text="默认笔画与图形粗细" FontSize="14"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Slider x:Name="SldDefStroke" Width="136" Minimum="1" Maximum="24"
-                        Ticks="4,8,12,16,20" TickPlacement="BottomRight" VerticalAlignment="Center" />
-                <TextBox x:Name="TxtDefStroke" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
-                <TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-        </Grid>
-    </Border>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="默认笔画与图形粗细 线宽 画笔 线条 箭头 框选 stroke thickness width pen line">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE70F;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblDefStroke" Text="默认笔画与图形粗细" FontSize="14"
+						   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+				<Slider x:Name="SldDefStroke" Width="136" Minimum="1" Maximum="24"
+						Ticks="4,8,12,16,20" TickPlacement="BottomRight" VerticalAlignment="Center" />
+				<TextBox x:Name="TxtDefStroke" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
+				<TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+		</Grid>
+	</Border>
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="默认文字字号 字体 大小 text font size">
-        <Grid>
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-            </Grid.ColumnDefinitions>
-            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8D2;" FontSize="16"
-                           Width="18" TextAlignment="Center"
-                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                <TextBlock x:Name="LblDefFont" Text="默认文字字号" FontSize="14"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                <Slider x:Name="SldDefFont" Width="136" Minimum="10" Maximum="72"
-                        Ticks="18,24,32,48,64" TickPlacement="BottomRight" VerticalAlignment="Center" />
-                <TextBox x:Name="TxtDefFont" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
-                <TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-            </StackPanel>
-        </Grid>
-    </Border>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="默认文字字号 字体 大小 text font size">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE8D2;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblDefFont" Text="默认文字字号" FontSize="14"
+						   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+				<Slider x:Name="SldDefFont" Width="136" Minimum="10" Maximum="72"
+						Ticks="18,24,32,48,64" TickPlacement="BottomRight" VerticalAlignment="Center" />
+				<TextBox x:Name="TxtDefFont" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
+				<TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+		</Grid>
+	</Border>
 
-    <Border Style="{StaticResource SettingCard}"
-            Tag="默认马赛克模式 像素块 高斯模糊 涂抹模糊 作用方式 笔刷粗细 粒度 模糊度 强度 mosaic pixelate gaussian blur smudge brush strength block">
-        <StackPanel>
-            <Grid MinHeight="32">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE80A;" FontSize="16"
-                               Width="18" TextAlignment="Center"
-                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-                    <TextBlock x:Name="LblDefMosKind" Text="默认马赛克模式" FontSize="14"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-                <ComboBox x:Name="CmbDefMosKind" Grid.Column="1" Width="168" VerticalAlignment="Center">
-                    <ComboBoxItem x:Name="ItmMosPixel" Content="像素块马赛克" />
-                    <ComboBoxItem x:Name="ItmMosGauss" Content="高斯模糊" />
-                    <ComboBoxItem x:Name="ItmMosSmudge" Content="涂抹模糊" />
-                </ComboBox>
-            </Grid>
+	<Border Style="{StaticResource SettingCard}"
+			Tag="默认马赛克模式 像素块 高斯模糊 涂抹模糊 作用方式 笔刷粗细 粒度 模糊度 强度 mosaic pixelate gaussian blur smudge brush strength block">
+		<StackPanel>
+			<Grid MinHeight="32">
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="Auto" />
+				</Grid.ColumnDefinitions>
+				<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE80A;" FontSize="16"
+							   Width="18" TextAlignment="Center"
+							   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+					<TextBlock x:Name="LblDefMosKind" Text="默认马赛克模式" FontSize="14"
+							   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+				</StackPanel>
+				<ComboBox x:Name="CmbDefMosKind" Grid.Column="1" Width="168" VerticalAlignment="Center">
+					<ComboBoxItem x:Name="ItmMosPixel" Content="像素块马赛克" />
+					<ComboBoxItem x:Name="ItmMosGauss" Content="高斯模糊" />
+					<ComboBoxItem x:Name="ItmMosSmudge" Content="涂抹模糊" />
+				</ComboBox>
+			</Grid>
 
-            <Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
+			<Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
 
-            <Border x:Name="WrapDefMosShape" ClipToBounds="True">
-                <Grid MinHeight="32" Margin="30,0,0,8">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*" />
-                        <ColumnDefinition Width="Auto" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock x:Name="LblDefMosShape" Text="默认作用方式" FontSize="13.5"
-                               Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                    <ComboBox x:Name="CmbDefMosShape" Grid.Column="1" Width="168" VerticalAlignment="Center">
-                        <ComboBoxItem x:Name="ItmMosBrushMode" Content="画笔涂抹" />
-                        <ComboBoxItem x:Name="ItmMosRectMode" Content="矩形框选" />
-                    </ComboBox>
-                </Grid>
-            </Border>
+			<Border x:Name="WrapDefMosShape" ClipToBounds="True">
+				<Grid MinHeight="32" Margin="30,0,0,8">
+					<Grid.ColumnDefinitions>
+						<ColumnDefinition Width="*" />
+						<ColumnDefinition Width="Auto" />
+					</Grid.ColumnDefinitions>
+					<TextBlock x:Name="LblDefMosShape" Text="默认作用方式" FontSize="13.5"
+							   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+					<ComboBox x:Name="CmbDefMosShape" Grid.Column="1" Width="168" VerticalAlignment="Center">
+						<ComboBoxItem x:Name="ItmMosBrushMode" Content="画笔涂抹" />
+						<ComboBoxItem x:Name="ItmMosRectMode" Content="矩形框选" />
+					</ComboBox>
+				</Grid>
+			</Border>
 
-            <Grid MinHeight="32" Margin="30,0,0,8">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="LblDefMosBrush" Text="默认马赛克笔刷粗细" FontSize="13.5"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Slider x:Name="SldDefMosBrush" Width="136" Minimum="8" Maximum="64"
-                            Ticks="16,24,36,48" TickPlacement="BottomRight" VerticalAlignment="Center" />
-                    <TextBox x:Name="TxtDefMosBrush" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
-                    <TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-            </Grid>
+			<Grid MinHeight="32" Margin="30,0,0,8">
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="Auto" />
+				</Grid.ColumnDefinitions>
+				<TextBlock x:Name="LblDefMosBrush" Text="默认马赛克笔刷粗细" FontSize="13.5"
+						   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+				<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+					<Slider x:Name="SldDefMosBrush" Width="136" Minimum="8" Maximum="64"
+							Ticks="16,24,36,48" TickPlacement="BottomRight" VerticalAlignment="Center" />
+					<TextBox x:Name="TxtDefMosBrush" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
+					<TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+				</StackPanel>
+			</Grid>
 
-            <Grid MinHeight="32" Margin="30,0,0,0">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <TextBlock x:Name="LblDefMosBlock" Text="默认马赛克粒度" FontSize="13.5"
-                           Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Slider x:Name="SldDefMosBlock" Width="136" Minimum="4" Maximum="32"
-                            Ticks="8,12,18,24" TickPlacement="BottomRight" VerticalAlignment="Center" />
-                    <TextBox x:Name="TxtDefMosBlock" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
-                    <TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-            </Grid>
-        </StackPanel>
-    </Border>
+			<Grid MinHeight="32" Margin="30,0,0,0">
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="Auto" />
+				</Grid.ColumnDefinitions>
+				<TextBlock x:Name="LblDefMosBlock" Text="默认马赛克粒度" FontSize="13.5"
+						   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+				<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+					<Slider x:Name="SldDefMosBlock" Width="136" Minimum="4" Maximum="32"
+							Ticks="8,12,18,24" TickPlacement="BottomRight" VerticalAlignment="Center" />
+					<TextBox x:Name="TxtDefMosBlock" Style="{StaticResource CompactNumBox}" Margin="10,0,5,0" />
+					<TextBlock Text="px" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+				</StackPanel>
+			</Grid>
+		</StackPanel>
+	</Border>
 </local:SettingsPage>

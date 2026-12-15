@@ -10,496 +10,501 @@ using System.Windows.Interop;
 using System.Windows.Threading;
 using Microsoft.Win32;
 
+using ScreenSlop.Capture;
+using ScreenSlop.Config;
+using ScreenSlop.Native;
+using ScreenSlop.UI;
+
 namespace ScreenSlop;
 
 // Standalone static source so VS XAML Designer doesn't cast Application.Current to App and blow up
 public sealed class AnimGate : INotifyPropertyChanged
 {
-    public static readonly AnimGate Shared = new();
-    private bool _enabled = true;
+	public static readonly AnimGate Shared = new();
+	private bool _enabled = true;
 
-    public bool Enabled
-    {
-        get => _enabled;
-        set
-        {
-            if (_enabled == value) return;
-            _enabled = value;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Enabled)));
-        }
-    }
+	public bool Enabled
+	{
+		get => _enabled;
+		set
+		{
+			if (_enabled == value) return;
+			_enabled = value;
+			PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Enabled)));
+		}
+	}
 
-    public event PropertyChangedEventHandler? PropertyChanged;
+	public event PropertyChangedEventHandler? PropertyChanged;
 }
 
 public partial class App : Application
 {
-    private const int MaxIdleOverlays = 1;
-    private static readonly Uri FluentDarkUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml", UriKind.Absolute);
-    private static readonly Uri FluentLightUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Light.xaml", UriKind.Absolute);
+	private const int MaxIdleOverlays = 1;
+	private static readonly Uri FluentDarkUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Dark.xaml", UriKind.Absolute);
+	private static readonly Uri FluentLightUri = new("pack://application:,,,/PresentationFramework.Fluent;component/Themes/Fluent.Light.xaml", UriKind.Absolute);
 
-    public static App Inst => (App) Current;
-    public static App? TryInst => Current as App;
-    public Cfg Config { get; private set; } = new();
-    public MainWindow? MainWin { get; private set; }
-    public IntPtr MsgHwnd { get; private set; }
-    public (bool RegionOk, bool FullOk, bool ActiveOk) HkStatus { get; private set; } = (true, true, true);
-    public bool Exiting { get; private set; }
-    public bool IsDarkTheme { get; private set; } = true;
+	public static App Inst => (App) Current;
+	public static App? TryInst => Current as App;
+	public AppConfig Config { get; private set; } = new();
+	public MainWindow? MainWin { get; private set; }
+	public IntPtr MsgHwnd { get; private set; }
+	public (bool RegionOk, bool FullOk, bool ActiveOk) HkStatus { get; private set; } = (true, true, true);
+	public bool Exiting { get; private set; }
+	public bool IsDarkTheme { get; private set; } = true;
 
-    internal Tray? TrayIcon { get; private set; }
+	internal Tray? TrayIcon { get; private set; }
 
-    private HwndSource? _msgHost;
-    private readonly List<OverlayWin> _overlayStack = new();
-    private readonly Stack<OverlayWin> _idleOverlays = new();
-    private readonly HashSet<IntPtr> _openPopupHwnds = new();
-    private DispatcherTimer? _idleTrimTimer;
-    private bool _spawning;
-    private bool _restorePanelOnEmpty;
+	private HwndSource? _msgHost;
+	private readonly List<OverlayWin> _overlayStack = new();
+	private readonly Stack<OverlayWin> _idleOverlays = new();
+	private readonly HashSet<IntPtr> _openPopupHwnds = new();
+	private DispatcherTimer? _idleTrimTimer;
+	private bool _spawning;
+	private bool _restorePanelOnEmpty;
 
-    public OverlayWin? TopOverlay => _overlayStack.Count > 0 ? _overlayStack[^1] : null;
-    public bool IsTopOverlay(OverlayWin ov) => _overlayStack.Count > 0 && ReferenceEquals(_overlayStack[^1], ov);
+	public OverlayWin? TopOverlay => _overlayStack.Count > 0 ? _overlayStack[^1] : null;
+	public bool IsTopOverlay(OverlayWin ov) => _overlayStack.Count > 0 && ReferenceEquals(_overlayStack[^1], ov);
 
-    protected override void OnStartup(StartupEventArgs e)
-    {
-        base.OnStartup(e);
-        SmoothScroll.Init();
-        Config = Cfg.Load();
-        AnimGate.Shared.Enabled = Config.AnimUi;
-        L.Sync(Config.Lang);
-        ApplyTheme();
+	protected override void OnStartup(StartupEventArgs e)
+	{
+		base.OnStartup(e);
+		SmoothScroll.Init();
+		Config = AppConfig.Load();
+		AnimGate.Shared.Enabled = Config.AnimUi;
+		Locale.Sync(Config.Lang);
+		ApplyTheme();
 
-        SystemEvents.UserPreferenceChanged += OnSysPrefChanged;
-        SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
+		SystemEvents.UserPreferenceChanged += OnSysPrefChanged;
+		SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
 
-        CreateMsgHost();
-        TrayIcon = new Tray(MsgHwnd);
-        RefreshHotkeys();
-        Sfx.SyncActiveSpecs(Config.SfxShutter, Config.SfxDone);
+		CreateMsgHost();
+		TrayIcon = new Tray(MsgHwnd);
+		RefreshHotkeys();
+		Sfx.SyncActiveSpecs(Config.SfxShutter, Config.SfxDone);
 
-        _idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
-        _idleTrimTimer.Tick += (_, _) => RunIdleTrim();
+		_idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+		_idleTrimTimer.Tick += (_, _) => RunIdleTrim();
 
-        bool startHidden = Program.CmdArgs.Contains("--tray") || Config.StartMinimized;
-        if (!startHidden)
-            ShowMain();
-    }
+		bool startHidden = Program.CmdArgs.Contains("--tray") || Config.StartMinimized;
+		if (!startHidden)
+			ShowMain();
+	}
 
-    private void CreateMsgHost()
-    {
-        var p = new HwndSourceParameters("ScreenSlopMsgHost")
-        {
-            PositionX = 0,
-            PositionY = 0,
-            Width = 0,
-            Height = 0,
-            WindowStyle = unchecked((int) Win32.WS_POPUP),
-            ExtendedWindowStyle = (int) (Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE)
-        };
-        _msgHost = new HwndSource(p);
-        MsgHwnd = _msgHost.Handle;
-        _msgHost.AddHook(MsgWndProc);
-    }
+	private void CreateMsgHost()
+	{
+		var p = new HwndSourceParameters("ScreenSlopMsgHost")
+		{
+			PositionX = 0,
+			PositionY = 0,
+			Width = 0,
+			Height = 0,
+			WindowStyle = unchecked((int) Win32.WS_POPUP),
+			ExtendedWindowStyle = (int) (Win32.WS_EX_TOOLWINDOW | Win32.WS_EX_NOACTIVATE)
+		};
+		_msgHost = new HwndSource(p);
+		MsgHwnd = _msgHost.Handle;
+		_msgHost.AddHook(MsgWndProc);
+	}
 
-    private IntPtr MsgWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
-    {
-        if (Program.WakeMsg != 0 && msg == Program.WakeMsg)
-        {
-            Dispatcher.BeginInvoke(ShowMain);
-            handled = true;
-            return IntPtr.Zero;
-        }
+	private IntPtr MsgWndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+	{
+		if (Program.WakeMsg != 0 && msg == Program.WakeMsg)
+		{
+			Dispatcher.BeginInvoke(ShowMain);
+			handled = true;
+			return IntPtr.Zero;
+		}
 
-        if (msg == Win32.WM_DISPLAYCHANGE)
-        {
-            Dispatcher.BeginInvoke(() =>
-            {
-                if (Config.ClampPreviewSizes(out _)) Config.Save();
-                MainWin?.OnDisplayMetricsChanged();
-            });
-        }
+		if (msg == Win32.WM_DISPLAYCHANGE)
+		{
+			Dispatcher.BeginInvoke(() =>
+			{
+				if (Config.ClampPreviewSizes(out _)) Config.Save();
+				MainWin?.OnDisplayMetricsChanged();
+			});
+		}
 
-        if (msg == Win32.WM_TRAY)
-        {
-            Dispatcher.BeginInvoke(() => TrayIcon?.HandleTrayMsg(lParam));
-            handled = true;
-            return IntPtr.Zero;
-        }
+		if (msg == Win32.WM_TRAY)
+		{
+			Dispatcher.BeginInvoke(() => TrayIcon?.HandleTrayMsg(lParam));
+			handled = true;
+			return IntPtr.Zero;
+		}
 
-        if (msg == Win32.WM_HOTKEY && (MainWin == null || !MainWin.IsRecordingHotkey))
-        {
-            handled = true;
-            int hkId = wParam.ToInt32();
-            int mode = hkId switch
-            {
-                Hk.ID_REGION => 0,
-                Hk.ID_FULL => 1,
-                Hk.ID_ACTIVE => 2,
-                _ => -1
-            };
-            if (mode >= 0)
-                Dispatcher.BeginInvoke(DispatcherPriority.Send, () => _ = TriggerCaptureAsync(mode, fromPanel: false));
-            return IntPtr.Zero;
-        }
+		if (msg == Win32.WM_HOTKEY && (MainWin == null || !MainWin.IsRecordingHotkey))
+		{
+			handled = true;
+			int hkId = wParam.ToInt32();
+			int mode = hkId switch
+			{
+				Hotkey.ID_REGION => 0,
+				Hotkey.ID_FULL => 1,
+				Hotkey.ID_ACTIVE => 2,
+				_ => -1
+			};
+			if (mode >= 0)
+				Dispatcher.BeginInvoke(DispatcherPriority.Send, () => _ = TriggerCaptureAsync(mode, fromPanel: false));
+			return IntPtr.Zero;
+		}
 
-        return IntPtr.Zero;
-    }
+		return IntPtr.Zero;
+	}
 
-    public void RefreshHotkeys()
-    {
-        if (MsgHwnd == IntPtr.Zero) return;
-        HkStatus = Hk.ApplyAll(MsgHwnd, Config);
-        MainWin?.SyncHotkeyBadges();
-    }
+	public void RefreshHotkeys()
+	{
+		if (MsgHwnd == IntPtr.Zero) return;
+		HkStatus = Hotkey.ApplyAll(MsgHwnd, Config);
+		MainWin?.SyncHotkeyBadges();
+	}
 
-    public void NotifyActivity()
-    {
-        if (Exiting) return;
-        var disp = Dispatcher;
-        if (disp == null) return;
-        if (!disp.CheckAccess())
-        {
-            disp.BeginInvoke(NotifyActivity);
-            return;
-        }
-        if (_idleTrimTimer != null)
-        {
-            _idleTrimTimer.Stop();
-            _idleTrimTimer.Start();
-        }
-    }
+	public void NotifyActivity()
+	{
+		if (Exiting) return;
+		var disp = Dispatcher;
+		if (disp == null) return;
+		if (!disp.CheckAccess())
+		{
+			disp.BeginInvoke(NotifyActivity);
+			return;
+		}
+		if (_idleTrimTimer != null)
+		{
+			_idleTrimTimer.Stop();
+			_idleTrimTimer.Start();
+		}
+	}
 
-    private void RunIdleTrim()
-    {
-        _idleTrimTimer?.Stop();
-        if (Exiting) return;
+	private void RunIdleTrim()
+	{
+		_idleTrimTimer?.Stop();
+		if (Exiting) return;
 
-        if (_overlayStack.Count > 0 || ShotToastWin.HasActiveItems || Exporter.HasPendingJobs)
-        {
-            _idleTrimTimer?.Start();
-            return;
-        }
+		if (_overlayStack.Count > 0 || ShotToastWin.HasActiveItems || Exporter.HasPendingJobs)
+		{
+			_idleTrimTimer?.Start();
+			return;
+		}
 
-        while (_idleOverlays.Count > 0)
-            _idleOverlays.Pop().ForceClose();
-        ShotToastWin.TrimIdle();
-        Shot.TrimIdle();
-        Sfx.TrimIdle(Config.SfxShutter, Config.SfxDone);
+		while (_idleOverlays.Count > 0)
+			_idleOverlays.Pop().ForceClose();
+		ShotToastWin.TrimIdle();
+		Shot.TrimIdle();
+		Sfx.TrimIdle(Config.SfxShutter, Config.SfxDone);
 
-        _ = Task.Run(() =>
-        {
-            GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
-            GC.WaitForPendingFinalizers();
-        });
-    }
+		_ = Task.Run(() =>
+		{
+			GC.Collect(2, GCCollectionMode.Optimized, blocking: false);
+			GC.WaitForPendingFinalizers();
+		});
+	}
 
-    private OverlayWin CreateWarmOverlay()
-    {
-        var ov = new OverlayWin();
-        ov.WarmUp();
-        ov.ApplyOverlayTheme(IsDarkTheme);
-        ov.ApplyLang();
-        return ov;
-    }
+	private OverlayWin CreateWarmOverlay()
+	{
+		var ov = new OverlayWin();
+		ov.WarmUp();
+		ov.ApplyOverlayTheme(IsDarkTheme);
+		ov.ApplyLang();
+		return ov;
+	}
 
-    private OverlayWin RentOverlay()
-        => _idleOverlays.Count > 0 ? _idleOverlays.Pop() : CreateWarmOverlay();
+	private OverlayWin RentOverlay()
+		=> _idleOverlays.Count > 0 ? _idleOverlays.Pop() : CreateWarmOverlay();
 
-    private void OnSysPrefChanged(object sender, UserPreferenceChangedEventArgs e)
-    {
-        if (e.Category == UserPreferenceCategory.General && Config.Theme == 0)
-            Dispatcher.BeginInvoke(ApplyTheme);
-    }
+	private void OnSysPrefChanged(object sender, UserPreferenceChangedEventArgs e)
+	{
+		if (e.Category == UserPreferenceCategory.General && Config.Theme == 0)
+			Dispatcher.BeginInvoke(ApplyTheme);
+	}
 
-    private void OnDisplaySettingsChanged(object? sender, EventArgs e)
-    {
-        Dispatcher.BeginInvoke(() =>
-        {
-            if (Config.ClampPreviewSizes(out _)) Config.Save();
-            MainWin?.OnDisplayMetricsChanged();
-        });
-    }
+	private void OnDisplaySettingsChanged(object? sender, EventArgs e)
+	{
+		Dispatcher.BeginInvoke(() =>
+		{
+			if (Config.ClampPreviewSizes(out _)) Config.Save();
+			MainWin?.OnDisplayMetricsChanged();
+		});
+	}
 
-    public void NotifyAnimChanged()
-        => AnimGate.Shared.Enabled = Config.AnimUi;
+	public void NotifyAnimChanged()
+		=> AnimGate.Shared.Enabled = Config.AnimUi;
 
-    public void ApplyCaptureExclusion()
-    {
-        bool ex = Config.ExcludeSelf;
-        if (MainWin != null && MainWin.Hwnd != IntPtr.Zero)
-            Win32.SetExcludeFromCapture(MainWin.Hwnd, ex);
+	public void ApplyCaptureExclusion()
+	{
+		bool ex = Config.ExcludeSelf;
+		if (MainWin != null && MainWin.Hwnd != IntPtr.Zero)
+			Win32.SetExcludeFromCapture(MainWin.Hwnd, ex);
 
-        ScrollEditWin.SyncAllCaptureAffinity(ex);
+		ScrollEditWin.SyncAllCaptureAffinity(ex);
 
-        foreach (IntPtr ph in _openPopupHwnds.ToArray())
-        {
-            if (Win32.IsWindowVisible(ph))
-                Win32.SetExcludeFromCapture(ph, ex);
-            else
-                _openPopupHwnds.Remove(ph);
-        }
-    }
+		foreach (IntPtr ph in _openPopupHwnds.ToArray())
+		{
+			if (Win32.IsWindowVisible(ph))
+				Win32.SetExcludeFromCapture(ph, ex);
+			else
+				_openPopupHwnds.Remove(ph);
+		}
+	}
 
-    public void ApplyShotAnimExclusion()
-        => ShotToastWin.SyncCaptureAffinity(Config.ExcludeShotAnim);
+	public void ApplyShotAnimExclusion()
+		=> ShotToastWin.SyncCaptureAffinity(Config.ExcludeShotAnim);
 
-    private readonly ConditionalWeakTable<Popup, object> _wiredPopups = new();
-    private static readonly object PopupSentinel = new();
+	private readonly ConditionalWeakTable<Popup, object> _wiredPopups = new();
+	private static readonly object PopupSentinel = new();
 
-    public void AttachPopupExclusion(Popup pop)
-    {
-        if (!_wiredPopups.TryGetValue(pop, out _))
-        {
-            _wiredPopups.Add(pop, PopupSentinel);
-            pop.Opened += (_, _) => ApplyPopupAffinity(pop);
-            pop.Closed += (_, _) =>
-            {
-                if (pop.Child != null && PresentationSource.FromVisual(pop.Child) is HwndSource hs && hs.Handle != IntPtr.Zero)
-                    _openPopupHwnds.Remove(hs.Handle);
-            };
-        }
-        if (pop.IsOpen)
-            ApplyPopupAffinity(pop);
-    }
+	public void AttachPopupExclusion(Popup pop)
+	{
+		if (!_wiredPopups.TryGetValue(pop, out _))
+		{
+			_wiredPopups.Add(pop, PopupSentinel);
+			pop.Opened += (_, _) => ApplyPopupAffinity(pop);
+			pop.Closed += (_, _) =>
+			{
+				if (pop.Child != null && PresentationSource.FromVisual(pop.Child) is HwndSource hs && hs.Handle != IntPtr.Zero)
+					_openPopupHwnds.Remove(hs.Handle);
+			};
+		}
+		if (pop.IsOpen)
+			ApplyPopupAffinity(pop);
+	}
 
-    private void ApplyPopupAffinity(Popup pop)
-    {
-        if (pop.Child == null) return;
-        var ownerWin = Window.GetWindow(pop.PlacementTarget ?? pop);
-        if (ownerWin is OverlayWin) return;
+	private void ApplyPopupAffinity(Popup pop)
+	{
+		if (pop.Child == null) return;
+		var ownerWin = Window.GetWindow(pop.PlacementTarget ?? pop);
+		if (ownerWin is OverlayWin) return;
 
-        if (PresentationSource.FromVisual(pop.Child) is HwndSource hs && hs.Handle != IntPtr.Zero)
-        {
-            _openPopupHwnds.Add(hs.Handle);
-            Win32.SetExcludeFromCapture(hs.Handle, Config.ExcludeSelf);
-        }
-    }
+		if (PresentationSource.FromVisual(pop.Child) is HwndSource hs && hs.Handle != IntPtr.Zero)
+		{
+			_openPopupHwnds.Add(hs.Handle);
+			Win32.SetExcludeFromCapture(hs.Handle, Config.ExcludeSelf);
+		}
+	}
 
-    public void ApplyTheme()
-    {
-        int t = Config.Theme;
-        ThemeMode mode = t switch
-        {
-            1 => ThemeMode.Light,
-            2 => ThemeMode.Dark,
-            _ => ThemeMode.System
-        };
+	public void ApplyTheme()
+	{
+		int t = Config.Theme;
+		ThemeMode mode = t switch
+		{
+			1 => ThemeMode.Light,
+			2 => ThemeMode.Dark,
+			_ => ThemeMode.System
+		};
 
-        if (ThemeMode != mode)
-            ThemeMode = mode;
+		if (ThemeMode != mode)
+			ThemeMode = mode;
 
-        IsDarkTheme = t switch
-        {
-            1 => false,
-            2 => true,
-            _ => IsSystemDark()
-        };
+		IsDarkTheme = t switch
+		{
+			1 => false,
+			2 => true,
+			_ => IsSystemDark()
+		};
 
-        Uri wantDict = IsDarkTheme ? FluentDarkUri : FluentLightUri;
-        var merged = Resources.MergedDictionaries;
-        if (merged.Count == 0)
-            merged.Add(new ResourceDictionary { Source = wantDict });
-        else if (merged[0].Source != wantDict)
-            merged[0] = new ResourceDictionary { Source = wantDict };
+		Uri wantDict = IsDarkTheme ? FluentDarkUri : FluentLightUri;
+		var merged = Resources.MergedDictionaries;
+		if (merged.Count == 0)
+			merged.Add(new ResourceDictionary { Source = wantDict });
+		else if (merged[0].Source != wantDict)
+			merged[0] = new ResourceDictionary { Source = wantDict };
 
-        Tray.EnableWin11DarkMenus(t);
-        MainWin?.OnThemeChanged();
-        foreach (var ov in _overlayStack) ov.ApplyOverlayTheme(IsDarkTheme);
-        foreach (var ov in _idleOverlays) ov.ApplyOverlayTheme(IsDarkTheme);
-        ScrollEditWin.ApplyAllThemes(IsDarkTheme);
-        StickerWin.ApplyAllThemes(IsDarkTheme);
-    }
+		Tray.EnableWin11DarkMenus(t);
+		MainWin?.OnThemeChanged();
+		foreach (var ov in _overlayStack) ov.ApplyOverlayTheme(IsDarkTheme);
+		foreach (var ov in _idleOverlays) ov.ApplyOverlayTheme(IsDarkTheme);
+		ScrollEditWin.ApplyAllThemes(IsDarkTheme);
+		StickerWin.ApplyAllThemes(IsDarkTheme);
+	}
 
-    public void ApplyLang()
-    {
-        L.Sync(Config.Lang);
-        MainWin?.ApplyLang();
-        foreach (var ov in _overlayStack) ov.ApplyLang();
-        foreach (var ov in _idleOverlays) ov.ApplyLang();
-        ScrollEditWin.ApplyAllLang();
-        StickerWin.ApplyAllLang();
-    }
+	public void ApplyLang()
+	{
+		Locale.Sync(Config.Lang);
+		MainWin?.ApplyLang();
+		foreach (var ov in _overlayStack) ov.ApplyLang();
+		foreach (var ov in _idleOverlays) ov.ApplyLang();
+		ScrollEditWin.ApplyAllLang();
+		StickerWin.ApplyAllLang();
+	}
 
-    private static bool IsSystemDark()
-    {
-        try
-        {
-            using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-            if (k?.GetValue("AppsUseLightTheme") is int v)
-                return v == 0;
-        }
-        catch { }
-        return true;
-    }
+	private static bool IsSystemDark()
+	{
+		try
+		{
+			using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+			if (k?.GetValue("AppsUseLightTheme") is int v)
+				return v == 0;
+		}
+		catch { }
+		return true;
+	}
 
-    public void ShowMain()
-    {
-        if (Exiting) return;
-        if (MainWin == null)
-        {
-            var win = new MainWindow();
-            if (TrayIcon != null)
-                win.Icon = TrayIcon.IconImage;
-            win.Closed += (_, _) =>
-            {
-                if (ReferenceEquals(MainWin, win))
-                    MainWin = null;
-                NotifyActivity();
-            };
-            MainWin = win;
-            win.Show();
-        }
-        else
-        {
-            if (!MainWin.IsVisible) MainWin.Show();
-            if (MainWin.WindowState == WindowState.Minimized)
-                MainWin.WindowState = WindowState.Normal;
-        }
+	public void ShowMain()
+	{
+		if (Exiting) return;
+		if (MainWin == null)
+		{
+			var win = new MainWindow();
+			if (TrayIcon != null)
+				win.Icon = TrayIcon.IconImage;
+			win.Closed += (_, _) =>
+			{
+				if (ReferenceEquals(MainWin, win))
+					MainWin = null;
+				NotifyActivity();
+			};
+			MainWin = win;
+			win.Show();
+		}
+		else
+		{
+			if (!MainWin.IsVisible) MainWin.Show();
+			if (MainWin.WindowState == WindowState.Minimized)
+				MainWin.WindowState = WindowState.Normal;
+		}
 
-        MainWin.Activate();
-        if (MainWin.Hwnd != IntPtr.Zero)
-            Win32.SetForegroundWindow(MainWin.Hwnd);
-    }
+		MainWin.Activate();
+		if (MainWin.Hwnd != IntPtr.Zero)
+			Win32.SetForegroundWindow(MainWin.Hwnd);
+	}
 
-    public void NotifyUser(string text) => TrayIcon?.Notify(text);
+	public void NotifyUser(string text) => TrayIcon?.Notify(text);
 
-    public void RealExit()
-    {
-        if (Exiting) return;
-        Exiting = true;
-        _idleTrimTimer?.Stop();
-        SystemEvents.UserPreferenceChanged -= OnSysPrefChanged;
-        SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
-        if (MsgHwnd != IntPtr.Zero) Hk.UnbindAll(MsgHwnd);
+	public void RealExit()
+	{
+		if (Exiting) return;
+		Exiting = true;
+		_idleTrimTimer?.Stop();
+		SystemEvents.UserPreferenceChanged -= OnSysPrefChanged;
+		SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;
+		if (MsgHwnd != IntPtr.Zero) Hotkey.UnbindAll(MsgHwnd);
 
-        foreach (var ov in _overlayStack.ToArray()) ov.ForceClose();
-        _overlayStack.Clear();
-        while (_idleOverlays.Count > 0) _idleOverlays.Pop().ForceClose();
-        ScrollEditWin.CloseAll();
-        StickerWin.CloseAll();
-        ShotToastWin.ShutdownPool();
+		foreach (var ov in _overlayStack.ToArray()) ov.ForceClose();
+		_overlayStack.Clear();
+		while (_idleOverlays.Count > 0) _idleOverlays.Pop().ForceClose();
+		ScrollEditWin.CloseAll();
+		StickerWin.CloseAll();
+		ShotToastWin.ShutdownPool();
 
-        Exporter.WaitPendingJobs(3500);
-        Shot.FreePool();
-        TrayIcon?.Dispose();
-        Sfx.Shutdown();
-        MainWin?.Close();
-        try { _msgHost?.Dispose(); } catch { }
-        _msgHost = null;
-        MsgHwnd = IntPtr.Zero;
-        Shutdown();
-    }
+		Exporter.WaitPendingJobs(3500);
+		Shot.FreePool();
+		TrayIcon?.Dispose();
+		Sfx.Shutdown();
+		MainWin?.Close();
+		try { _msgHost?.Dispose(); } catch { }
+		_msgHost = null;
+		MsgHwnd = IntPtr.Zero;
+		Shutdown();
+	}
 
-    private void PopOverlay(OverlayWin ov, Shot shot)
-    {
-        _overlayStack.Remove(ov);
-        shot.Release();
+	private void PopOverlay(OverlayWin ov, Shot shot)
+	{
+		_overlayStack.Remove(ov);
+		shot.Release();
 
-        if (!Exiting && _idleOverlays.Count < MaxIdleOverlays)
-            _idleOverlays.Push(ov);
-        else
-            ov.ForceClose();
+		if (!Exiting && _idleOverlays.Count < MaxIdleOverlays)
+			_idleOverlays.Push(ov);
+		else
+			ov.ForceClose();
 
-        if (_overlayStack.Count > 0)
-        {
-            _overlayStack[^1].RestoreTopFocus();
-        }
-        else
-        {
-            NotifyActivity();
-            if (_restorePanelOnEmpty)
-            {
-                _restorePanelOnEmpty = false;
-                ShowMain();
-            }
-        }
-    }
+		if (_overlayStack.Count > 0)
+		{
+			_overlayStack[^1].RestoreTopFocus();
+		}
+		else
+		{
+			NotifyActivity();
+			if (_restorePanelOnEmpty)
+			{
+				_restorePanelOnEmpty = false;
+				ShowMain();
+			}
+		}
+	}
 
-    // mode: 0 = region/window, 1 = direct fullscreen, 2 = direct active window
-    public async Task TriggerCaptureAsync(int mode, bool fromPanel)
-    {
-        if (!fromPanel && mode is 1 or 2)
-        {
-            TriggerFastDirectHotkey(mode);
-            return;
-        }
+	// mode: 0 = region/window, 1 = direct fullscreen, 2 = direct active window
+	public async Task TriggerCaptureAsync(int mode, bool fromPanel)
+	{
+		if (!fromPanel && mode is 1 or 2)
+		{
+			TriggerFastDirectHotkey(mode);
+			return;
+		}
 
-        if (_spawning) return;
-        _spawning = true;
-        bool hidPanelNow = false;
+		if (_spawning) return;
+		_spawning = true;
+		bool hidPanelNow = false;
 
-        try
-        {
-            if (fromPanel && mode == 0 && MainWin is { IsVisible: true })
-            {
-                hidPanelNow = true;
-                MainWin.Hide();
-                await Task.Delay(130);
-            }
+		try
+		{
+			if (fromPanel && mode == 0 && MainWin is { IsVisible: true })
+			{
+				hidPanelNow = true;
+				MainWin.Hide();
+				await Task.Delay(130);
+			}
 
-            if (fromPanel && Config.DelaySec > 0)
-                await Task.Delay(Config.DelaySec * 1000);
+			if (fromPanel && Config.DelaySec > 0)
+				await Task.Delay(Config.DelaySec * 1000);
 
-            IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
-            IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
-            var prevTop = TopOverlay;
+			IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
+			IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
+			var prevTop = TopOverlay;
 
-            if (mode == 0)
-            {
-                if (hidPanelNow) _restorePanelOnEmpty = true;
+			if (mode == 0)
+			{
+				if (hidPanelNow) _restorePanelOnEmpty = true;
 
-                var excludeSnap = new HashSet<IntPtr>();
-                if ((hidPanelNow || Config.ExcludeSelf) && ownHwnd != IntPtr.Zero)
-                    excludeSnap.Add(ownHwnd);
-                foreach (var activeOv in _overlayStack)
-                    if (activeOv.Hwnd != IntPtr.Zero) excludeSnap.Add(activeOv.Hwnd);
-                foreach (var idleOv in _idleOverlays)
-                    if (idleOv.Hwnd != IntPtr.Zero) excludeSnap.Add(idleOv.Hwnd);
+				var excludeSnap = new HashSet<IntPtr>();
+				if ((hidPanelNow || Config.ExcludeSelf) && ownHwnd != IntPtr.Zero)
+					excludeSnap.Add(ownHwnd);
+				foreach (var activeOv in _overlayStack)
+					if (activeOv.Hwnd != IntPtr.Zero) excludeSnap.Add(activeOv.Hwnd);
+				foreach (var idleOv in _idleOverlays)
+					if (idleOv.Hwnd != IntPtr.Zero) excludeSnap.Add(idleOv.Hwnd);
 
-                int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
-                int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
-                var priorityRects = new List<PxRect>();
-                StickerWin.CollectSnapInfo(excludeSnap, priorityRects, vx, vy);
-                ShotToastWin.CollectSnapInfo(excludeSnap, priorityRects, vx, vy);
-                for (int i = _overlayStack.Count - 1; i >= 0; i--)
-                    _overlayStack[i].CollectSnapTargets(priorityRects);
+				int vx = Win32.GetSystemMetrics(Win32.SM_XVIRTUALSCREEN);
+				int vy = Win32.GetSystemMetrics(Win32.SM_YVIRTUALSCREEN);
+				var priorityRects = new List<PxRect>();
+				StickerWin.CollectSnapInfo(excludeSnap, priorityRects, vx, vy);
+				ShotToastWin.CollectSnapInfo(excludeSnap, priorityRects, vx, vy);
+				for (int i = _overlayStack.Count - 1; i >= 0; i--)
+					_overlayStack[i].CollectSnapTargets(priorityRects);
 
-                Sfx.Play(Config.SfxShutter);
-                var shot = Shot.Capture(excludeSnap, priorityRects, includeCursor: Config.CaptureCursor);
-                var nextOv = RentOverlay();
+				Sfx.Play(Config.SfxShutter);
+				var shot = Shot.Capture(excludeSnap, priorityRects, includeCursor: Config.CaptureCursor);
+				var nextOv = RentOverlay();
 
-                _overlayStack.Add(nextOv);
-                nextOv.Engage(shot, () => PopOverlay(nextOv, shot));
-            }
-            else
-            {
-                Sfx.Play(Config.SfxShutter);
-                PxRect? ovBox = prevTop?.CurrentBox is { Empty: false } ob ? ob : null;
-                var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
-                _ = Exporter.DispatchFastGrabOutput(grab, Config);
+				_overlayStack.Add(nextOv);
+				nextOv.Engage(shot, () => PopOverlay(nextOv, shot));
+			}
+			else
+			{
+				Sfx.Play(Config.SfxShutter);
+				PxRect? ovBox = prevTop?.CurrentBox is { Empty: false } ob ? ob : null;
+				var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
+				_ = Exporter.DispatchFastGrabOutput(grab, Config);
 
-                if (TopOverlay != null)
-                    TopOverlay.RestoreTopFocus();
-                else if (hidPanelNow)
-                    ShowMain();
-            }
-        }
-        finally
-        {
-            _spawning = false;
-        }
-    }
+				if (TopOverlay != null)
+					TopOverlay.RestoreTopFocus();
+				else if (hidPanelNow)
+					ShowMain();
+			}
+		}
+		finally
+		{
+			_spawning = false;
+		}
+	}
 
-    private void TriggerFastDirectHotkey(int mode)
-    {
-        Sfx.Play(Config.SfxShutter);
-        IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
-        IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
-        PxRect? ovBox = TopOverlay?.CurrentBox is { Empty: false } ob ? ob : null;
-        var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
-        _ = Exporter.DispatchFastGrabOutput(grab, Config);
+	private void TriggerFastDirectHotkey(int mode)
+	{
+		Sfx.Play(Config.SfxShutter);
+		IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
+		IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
+		PxRect? ovBox = TopOverlay?.CurrentBox is { Empty: false } ob ? ob : null;
+		var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
+		_ = Exporter.DispatchFastGrabOutput(grab, Config);
 
-        if (TopOverlay != null)
-            TopOverlay.RestoreTopFocus();
-    }
+		if (TopOverlay != null)
+			TopOverlay.RestoreTopFocus();
+	}
 }
