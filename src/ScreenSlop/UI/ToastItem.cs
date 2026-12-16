@@ -55,10 +55,12 @@ internal sealed class ToastItem
 	internal int PxL, PxT, PxR, PxB;
 	internal DispatcherTimer? DwellTimer;
 	internal bool Landed;
+	internal bool FlyInInterrupted;
 	internal bool Closing;
 	internal bool DraggingSwipe;
 	internal MouseButton PressedBtn;
 	internal Point SwipeDown;
+	internal Point GrabStartTr;
 
 	internal StickerMesh? PullMesh;
 	internal BitmapSource? PullSourceBmp;

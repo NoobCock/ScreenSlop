@@ -28,11 +28,13 @@ internal static unsafe class WasapiMixer
 	{
 		public Sfx.PcmClip? Clip;
 		public double Pos;
+		public float Gain;
 	}
 
 	private static readonly object StartLock = new();
 	private static readonly object PendingLock = new();
 	private static readonly Sfx.PcmClip?[] PendingClips = new Sfx.PcmClip?[MaxVoices];
+	private static readonly float[] PendingGains = new float[MaxVoices];
 	private static int _pendingCount;
 
 	private static Thread? _thread;
@@ -72,19 +74,21 @@ internal static unsafe class WasapiMixer
 			Win32.SetEvent(_wakeEvent);
 	}
 
-	public static bool TryTrigger(Sfx.PcmClip clip)
+	public static bool TryTrigger(Sfx.PcmClip clip, float gain = 1.0f)
 	{
-		if (_stopping) return false;
+		if (_stopping || gain <= 0.0001f) return false;
 		EnsureRunning();
 		if (_wakeEvent == IntPtr.Zero) return false;
 
 		if (!clip.TryAddRef())
 			return false;
 
+		float g = Math.Clamp(gain, 0.0f, 1.0f);
 		lock (PendingLock)
 		{
 			if (_pendingCount < MaxVoices)
 			{
+				PendingGains[_pendingCount] = g;
 				PendingClips[_pendingCount++] = clip;
 			}
 			else
@@ -92,6 +96,8 @@ internal static unsafe class WasapiMixer
 				// Drop oldest pending trigger under extreme spam
 				PendingClips[0]?.Release();
 				Array.Copy(PendingClips, 1, PendingClips, 0, MaxVoices - 1);
+				Array.Copy(PendingGains, 1, PendingGains, 0, MaxVoices - 1);
+				PendingGains[MaxVoices - 1] = g;
 				PendingClips[MaxVoices - 1] = clip;
 			}
 		}
@@ -283,12 +289,13 @@ internal static unsafe class WasapiMixer
 			for (int p = 0; p < _pendingCount; p++)
 			{
 				var clip = PendingClips[p];
+				float gain = PendingGains[p];
 				PendingClips[p] = null;
 				if (clip == null) continue;
 
 				if (activeCount < MaxVoices)
 				{
-					voices[activeCount++] = new VoiceSlot { Clip = clip, Pos = 0.0 };
+					voices[activeCount++] = new VoiceSlot { Clip = clip, Pos = 0.0, Gain = gain };
 				}
 				else
 				{
@@ -306,7 +313,7 @@ internal static unsafe class WasapiMixer
 						}
 					}
 					voices[oldestIdx].Clip?.Release();
-					voices[oldestIdx] = new VoiceSlot { Clip = clip, Pos = 0.0 };
+					voices[oldestIdx] = new VoiceSlot { Clip = clip, Pos = 0.0, Gain = gain };
 				}
 			}
 			_pendingCount = 0;
@@ -387,8 +394,9 @@ internal static unsafe class WasapiMixer
 					}
 
 					SampleClipCubic(clip, voices[v].Pos, out float sL, out float sR);
-					sumL += sL;
-					sumR += sR;
+					float g = voices[v].Gain;
+					sumL += sL * g;
+					sumR += sR * g;
 					voices[v].Pos += (double) clip.SampleRate / mixRate;
 
 					if (voices[v].Pos >= clip.Frames)

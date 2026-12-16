@@ -96,6 +96,8 @@ public sealed class AppConfig
 
 	public string SfxShutter { get; set; } = ""; // "" = None, "sharex.wav" = embedded preset, or full file path
 	public string SfxDone { get; set; } = "";
+	public int SfxShutterVol { get; set; } = 100;
+	public int SfxDoneVol { get; set; } = 100;
 
 	public string ColorHex { get; set; } = "#E53935";
 	public int StrokeW { get; set; } = 3;
@@ -213,6 +215,8 @@ public sealed class AppConfig
 					bool dirty = c.ClampPreviewSizes(out _);
 					c.StickerBorderSize = Math.Clamp(c.StickerBorderSize, 0, 16);
 					c.JellyStrength = Math.Clamp(c.JellyStrength, 0, 200);
+					c.SfxShutterVol = Math.Clamp(c.SfxShutterVol, 0, 100);
+					c.SfxDoneVol = Math.Clamp(c.SfxDoneVol, 0, 100);
 					if (dirty)
 						c.Save();
 					return c;

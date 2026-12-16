@@ -102,7 +102,7 @@ internal sealed partial class ShotToastWin
 		var flyY = new DoubleAnimation(startCy - endCy, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel };
 		flyY.Completed += (_, _) =>
 		{
-			if (item.Closing) return;
+			if (item.Closing || item.FlyInInterrupted) return;
 			// Drop 1.0x BitmapCache at landing so final resting thumbnail sits directly on live 1:1 device pixels
 			item.Card.CacheMode = null;
 			OnItemLanded(item, 2900, promoteHighQualityNow: false);
@@ -186,17 +186,31 @@ internal sealed partial class ShotToastWin
 		};
 		timeline.Completed += (_, _) =>
 		{
-			if (item.Closing) return;
-			host.Children.Remove(layer);
-			item.FocusBlendLayer = null;
-			img.Effect = null;
-			if (item.BrightenHost != null)
-				item.BrightenHost.Effect = null;
-			item.BrightenFx = null;
-			item.FocusClock = null;
-			PromoteHighQualityScaling(item);
+			if (item.Closing || item.FlyInInterrupted) return;
+			StopExposureAndFocusImmediate(item);
 		};
 		item.FocusClock = timeline.CreateClock();
+	}
+
+	internal static void StopExposureAndFocusImmediate(ToastItem item)
+	{
+		var clock = item.FocusClock;
+		item.FocusClock = null;
+		clock?.Controller?.Remove();
+
+		if (item.FocusBlendLayer is { } layer)
+		{
+			if (layer.Parent is Panel pnl) pnl.Children.Remove(layer);
+			layer.Effect = null;
+			layer.Source = null;
+			item.FocusBlendLayer = null;
+		}
+		if (item.ImgVisual != null)
+			item.ImgVisual.Effect = null;
+		if (item.BrightenHost != null)
+			item.BrightenHost.Effect = null;
+		item.BrightenFx = null;
+		PromoteHighQualityScaling(item);
 	}
 
 	private void StartPhotoAnim(ToastItem item, double u, bool wasEmpty)
@@ -222,7 +236,11 @@ internal sealed partial class ShotToastWin
 		item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.93, 1.0, dur) { EasingFunction = ease });
 		item.AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(0.93, 1.0, dur) { EasingFunction = ease });
 		var popY = new DoubleAnimation(startY, 0.0, dur) { EasingFunction = ease };
-		popY.Completed += (_, _) => OnItemLanded(item, 2500);
+		popY.Completed += (_, _) =>
+		{
+			if (!item.Closing && !item.FlyInInterrupted)
+				OnItemLanded(item, 2500);
+		};
 		item.AnimTr.BeginAnimation(TranslateTransform.YProperty, popY);
 	}
 

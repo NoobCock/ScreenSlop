@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -41,6 +42,8 @@ public partial class ScrollEditWin : Window
 
 	private IntPtr _hwnd;
 	private Shot _shot;
+	private string _linkedFilePath = "";
+	private Task<string>? _linkedSaveTask;
 	private double _zoom = 1.0;
 	private readonly ScaleTransform _zoomSc = new(1.0, 1.0);
 	private bool _syncingZoom;
@@ -86,15 +89,19 @@ public partial class ScrollEditWin : Window
 		return b;
 	}
 
-	public static void Open(Shot shot, IntPtr targetMon = default)
+	public static void Open(Shot shot, IntPtr targetMon = default, string? savedPath = null, Task<string>? saveTask = null)
 	{
-		var win = new ScrollEditWin(shot, targetMon);
+		var win = new ScrollEditWin(shot, targetMon)
+		{
+			_linkedFilePath = savedPath ?? "",
+			_linkedSaveTask = saveTask
+		};
 		OpenWindows.Add(win);
 		win.Show();
 		win.Activate();
 	}
 
-	public static unsafe void OpenFromBitmap(BitmapSource bmp, PxRect globalRc)
+	public static unsafe void OpenFromBitmap(BitmapSource bmp, PxRect globalRc, string? savedPath = null, Task<string>? saveTask = null)
 	{
 		int w = Math.Max(1, bmp.PixelWidth);
 		int h = Math.Max(1, bmp.PixelHeight);
@@ -112,7 +119,7 @@ public partial class ScrollEditWin : Window
 		using var raw = RawBuf.Rent(h * stride);
 		src.CopyPixels(Int32Rect.Empty, raw.Handle, raw.Length, stride);
 		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon);
-		Open(shot, hMon);
+		Open(shot, hMon, savedPath, saveTask);
 	}
 
 	public static void SyncAllCaptureAffinity(bool exclude)
@@ -168,6 +175,7 @@ public partial class ScrollEditWin : Window
 
 		Closed += (_, _) =>
 		{
+			_deleteArmTimer?.Stop();
 			OpenWindows.Remove(this);
 			var deadShots = new HashSet<Shot> { _shot };
 			foreach (var h in _undo) deadShots.Add(h.Shot);

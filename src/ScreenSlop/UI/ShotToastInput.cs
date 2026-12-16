@@ -33,6 +33,19 @@ internal sealed partial class ShotToastWin
 
 	private void UpdateItemScreenBounds(ToastItem item)
 	{
+		if (item.PullMesh != null)
+		{
+			if (PresentationSource.FromVisual(_root) == null) return;
+			Rect mb = item.PullMesh.GetLiveBoundsDip();
+			Point m0 = _root.PointToScreen(mb.TopLeft);
+			Point m1 = _root.PointToScreen(mb.BottomRight);
+			item.PxL = (int) Math.Floor(Math.Min(m0.X, m1.X));
+			item.PxT = (int) Math.Floor(Math.Min(m0.Y, m1.Y));
+			item.PxR = (int) Math.Ceiling(Math.Max(m0.X, m1.X));
+			item.PxB = (int) Math.Ceiling(Math.Max(m0.Y, m1.Y));
+			return;
+		}
+
 		if (PresentationSource.FromVisual(item.Card) == null) return;
 		double w = item.Card.ActualWidth > 0 ? item.Card.ActualWidth : item.CardW;
 		double h = item.Card.ActualHeight > 0 ? item.Card.ActualHeight : item.CardH;
@@ -71,7 +84,8 @@ internal sealed partial class ShotToastWin
 		for (int i = _items.Count - 1; i >= 0; i--)
 		{
 			var it = _items[i];
-			if (!it.Landed || it.Closing) continue;
+			if (it.Closing) continue;
+			UpdateItemScreenBounds(it);
 			if (pt.X >= it.PxL && pt.X <= it.PxR && pt.Y >= it.PxT && pt.Y <= it.PxB)
 			{
 				hitItem = it;
@@ -141,23 +155,106 @@ internal sealed partial class ShotToastWin
 		return Math.Sign(val) * (knee + (a - knee) * tailSlope);
 	}
 
+	private void OnRootMouseDown(object sender, MouseButtonEventArgs e)
+	{
+		if (e.Handled) return;
+		Point rootPt = e.GetPosition(_root);
+		for (int i = _items.Count - 1; i >= 0; i--)
+		{
+			var it = _items[i];
+			if (it.Closing || it.PullMesh == null) continue;
+			if (it.PullMesh.GetLiveBoundsDip().Contains(rootPt))
+			{
+				OnItemMouseDown(it, e);
+				return;
+			}
+		}
+	}
+
+	private static void InterruptCardAnimationsInPlace(ToastItem item)
+	{
+		bool wasFlying = !item.Landed;
+		item.FlyInInterrupted = true;
+		item.Landed = true;
+
+		double curSx = item.AnimSc.ScaleX;
+		double curSy = item.AnimSc.ScaleY;
+		double curTx = item.AnimTr.X;
+		double curTy = item.AnimTr.Y;
+		double curPsx = item.PullSc.ScaleX;
+		double curPsy = item.PullSc.ScaleY;
+		double curRot = item.PullRot.Angle;
+
+		item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		item.AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		item.AnimTr.BeginAnimation(TranslateTransform.XProperty, null);
+		item.AnimTr.BeginAnimation(TranslateTransform.YProperty, null);
+		item.PullSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		item.PullSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		item.PullRot.BeginAnimation(RotateTransform.AngleProperty, null);
+
+		item.AnimSc.ScaleX = curSx;
+		item.AnimSc.ScaleY = curSy;
+		item.AnimTr.X = curTx;
+		item.AnimTr.Y = curTy;
+		item.PullSc.ScaleX = curPsx;
+		item.PullSc.ScaleY = curPsy;
+		item.PullRot.Angle = curRot;
+
+		item.Card.BeginAnimation(UIElement.OpacityProperty, null);
+		item.Card.Opacity = 1.0;
+		if (item.OuterBorderBrush != null)
+		{
+			item.OuterBorderBrush.BeginAnimation(Brush.OpacityProperty, null);
+			item.OuterBorderBrush.Opacity = 1.0;
+		}
+
+		if (wasFlying || item.FocusClock != null)
+		{
+			StopExposureAndFocusImmediate(item);
+			item.Card.CacheMode = null;
+		}
+	}
+
 	private void OnItemMouseDown(ToastItem item, MouseButtonEventArgs e)
 	{
-		if (item.Closing || !item.Landed || item.PullReverting) return;
+		if (item.Closing) return;
 		if (e.ChangedButton is not (MouseButton.Left or MouseButton.Right or MouseButton.Middle))
 			return;
 
 		item.DwellTimer?.Stop();
 		item.PressedBtn = e.ChangedButton;
 		item.SwipeDown = e.GetPosition(_root);
+		item.PullLeadOffset = default;
+		item.PullLatchedSticker = false;
+
+		if (item.PullReverting && item.PullMesh != null)
+		{
+			item.PullReverting = false;
+			if (e.ChangedButton == MouseButton.Left)
+			{
+				item.PullOriginDip = item.PullMesh.RegrabInFlight(item.SwipeDown, out item.GrabU, out item.GrabV);
+				item.GrabStartTr = default;
+				item.DraggingSwipe = true;
+				item.Card.CaptureMouse();
+				e.Handled = true;
+				return;
+			}
+
+			item.PullMesh.AbortImmediate();
+			item.PullMesh = null;
+			item.PullSourceBmp = null;
+			item.Card.Opacity = 1.0;
+		}
+
+		InterruptCardAnimationsInPlace(item);
+		item.GrabStartTr = new Point(item.AnimTr.X, item.AnimTr.Y);
 
 		Point localPt = e.GetPosition(item.Card);
 		double cw = item.Card.ActualWidth > 0 ? item.Card.ActualWidth : item.CardW;
 		double ch = item.Card.ActualHeight > 0 ? item.Card.ActualHeight : item.CardH;
 		item.GrabU = Math.Clamp(localPt.X / Math.Max(1.0, cw), 0.05, 0.95);
 		item.GrabV = Math.Clamp(localPt.Y / Math.Max(1.0, ch), 0.05, 0.95);
-		item.PullLeadOffset = default;
-		item.PullLatchedSticker = false;
 
 		item.DraggingSwipe = true;
 		item.Card.CaptureMouse();
@@ -200,6 +297,12 @@ internal sealed partial class ShotToastWin
 			catch { }
 		}
 
+		if (item.GpuThumb == null && item.ThumbTask != null)
+		{
+			try { item.GpuThumb = item.ThumbTask.GetAwaiter().GetResult(); }
+			catch { }
+		}
+
 		if (item.GpuThumb != null)
 		{
 			if (item.PadPx > 0 &&
@@ -222,17 +325,6 @@ internal sealed partial class ShotToastWin
 		var srcBmp = explicitBmp ?? TryResolvePullBitmapSync(item);
 		if (srcBmp == null) return false;
 
-		item.AnimTr.BeginAnimation(TranslateTransform.XProperty, null);
-		item.AnimTr.BeginAnimation(TranslateTransform.YProperty, null);
-		item.PullSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
-		item.PullSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
-		item.PullRot.BeginAnimation(RotateTransform.AngleProperty, null);
-		item.AnimTr.X = 0;
-		item.AnimTr.Y = 0;
-		item.PullSc.ScaleX = 1.0;
-		item.PullSc.ScaleY = 1.0;
-		item.PullRot.Angle = 0.0;
-
 		double cw = item.Card.ActualWidth > 0 ? item.Card.ActualWidth : item.CardW;
 		double ch = item.Card.ActualHeight > 0 ? item.Card.ActualHeight : item.CardH;
 		Rect cardOnRoot;
@@ -245,15 +337,30 @@ internal sealed partial class ShotToastWin
 			cardOnRoot = new Rect(item.BaseX + item.DeckTr.X, item.BaseY + item.DeckTr.Y, item.EffW, item.EffH);
 		}
 
+		item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		item.AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		item.AnimTr.BeginAnimation(TranslateTransform.XProperty, null);
+		item.AnimTr.BeginAnimation(TranslateTransform.YProperty, null);
+		item.PullSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
+		item.PullSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
+		item.PullRot.BeginAnimation(RotateTransform.AngleProperty, null);
+		item.AnimSc.ScaleX = 1.0;
+		item.AnimSc.ScaleY = 1.0;
+		item.AnimTr.X = 0;
+		item.AnimTr.Y = 0;
+		item.PullSc.ScaleX = 1.0;
+		item.PullSc.ScaleY = 1.0;
+		item.PullRot.Angle = 0.0;
+		item.GrabStartTr = default;
+
 		GetMonitorMetrics(out var mi, out double monScale, out double ws);
 		int borderDip = Math.Clamp(App.Inst.Config.StickerBorderSize, 0, 16);
 		StickerWin.ComputeToastStickerPlacement(
 			srcBmp.PixelWidth, srcBmp.PixelHeight, borderDip,
 			new Win32.POINT { X = _winL + _winW / 2, Y = _winT + _winH / 2 },
-			mi, monScale, out _, out PxRect sampleRc);
+			mi, monScale, out double fitScale, out _);
 
-		double bakeDipW = Math.Max(cardOnRoot.Width, sampleRc.W / ws);
-		double bakeDipH = Math.Max(cardOnRoot.Height, sampleRc.H / ws);
+		StickerWin.GetExactCardDipSize(srcBmp.PixelWidth, srcBmp.PixelHeight, fitScale, borderDip, ws, out double bakeDipW, out double bakeDipH);
 		var tex = StickerMesh.BakeCardTexture(srcBmp, bakeDipW, bakeDipH, borderDip, ws);
 
 		var mesh = new StickerMesh(_root, tex, cardOnRoot, item.GrabU, item.GrabV);
@@ -301,11 +408,12 @@ internal sealed partial class ShotToastWin
 			out double fitScale, out PxRect targetGlobalPx,
 			gU, gV);
 
+		StickerWin.GetExactCardDipSize(srcBmp.PixelWidth, srcBmp.PixelHeight, fitScale, borderDip, ws, out double exactDipW, out double exactDipH);
 		Rect targetLocalDip = new(
 			(targetGlobalPx.X - _winL) / ws,
 			(targetGlobalPx.Y - _winT) / ws,
-			targetGlobalPx.W / ws,
-			targetGlobalPx.H / ws);
+			exactDipW,
+			exactDipH);
 
 		// Detach mesh from ToastItem before RemoveItemImmediate so ReleaseVisualRefs leaves the live mesh untouched
 		item.PullMesh = null;
@@ -412,8 +520,8 @@ internal sealed partial class ShotToastWin
 
 		if (act == ToastAct.None)
 		{
-			item.AnimTr.X = RubberDamp(dx * 0.22, 12.0 * u, 0.12);
-			item.AnimTr.Y = RubberDamp(dy * 0.22, 12.0 * u, 0.12);
+			item.AnimTr.X = item.GrabStartTr.X + RubberDamp(dx * 0.22, 12.0 * u, 0.12);
+			item.AnimTr.Y = item.GrabStartTr.Y + RubberDamp(dy * 0.22, 12.0 * u, 0.12);
 			item.PullSc.ScaleX = 1.0;
 			item.PullSc.ScaleY = 1.0;
 			item.PullRot.Angle = 0.0;
@@ -422,8 +530,8 @@ internal sealed partial class ShotToastWin
 
 		if (act == ToastAct.Dismiss)
 		{
-			item.AnimTr.X = vertical ? dx * 0.20 : dx;
-			item.AnimTr.Y = vertical ? dy : dy * 0.20;
+			item.AnimTr.X = item.GrabStartTr.X + (vertical ? dx * 0.20 : dx);
+			item.AnimTr.Y = item.GrabStartTr.Y + (vertical ? dy : dy * 0.20);
 			item.PullSc.ScaleX = 1.0;
 			item.PullSc.ScaleY = 1.0;
 			item.PullRot.Angle = 0.0;
@@ -435,8 +543,8 @@ internal sealed partial class ShotToastWin
 		double mainDisp = RubberDamp(mainRaw * 0.76, thresh * 0.85, 0.34);
 		double crossDisp = RubberDamp(crossRaw * 0.22, 14.0 * u, 0.15);
 
-		item.AnimTr.X = vertical ? crossDisp : mainDisp;
-		item.AnimTr.Y = vertical ? mainDisp : crossDisp;
+		item.AnimTr.X = item.GrabStartTr.X + (vertical ? crossDisp : mainDisp);
+		item.AnimTr.Y = item.GrabStartTr.Y + (vertical ? mainDisp : crossDisp);
 
 		double prog = Math.Clamp(Math.Abs(mainRaw) / (thresh * 1.35), 0.0, 1.25);
 		double lift = 1.0 + 0.035 * Math.Min(1.0, prog);
@@ -501,6 +609,7 @@ internal sealed partial class ShotToastWin
 				return;
 			}
 
+			Rect restDip = new(item.BaseX + item.DeckTr.X, item.BaseY + item.DeckTr.Y, item.EffW, item.EffH);
 			item.PullReverting = true;
 			item.PullMesh.RevertToOrigin(() =>
 			{
@@ -513,7 +622,7 @@ internal sealed partial class ShotToastWin
 					UpdateItemScreenBounds(item);
 					ArmItemDwell(item, 1800);
 				}
-			});
+			}, overrideOriginDip: restDip);
 			return;
 		}
 
@@ -548,17 +657,22 @@ internal sealed partial class ShotToastWin
 		bool tempCache = item.Card.CacheMode == null && item.ImgVisual?.Effect == null && item.BrightenHost?.Effect == null;
 		if (tempCache) item.Card.CacheMode = Subpx.LayerCache;
 
-		var dur = TimeSpan.FromMilliseconds(fast ? 90 : 210);
+		var dur = TimeSpan.FromMilliseconds(fast ? 90 : 240);
 		var ease = Md3DecelEase.Shared;
 
+		item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
+		item.AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
 		item.AnimTr.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(0.0, dur) { EasingFunction = ease });
 		var backY = new DoubleAnimation(0.0, dur) { EasingFunction = ease };
 		backY.Completed += (_, _) =>
 		{
 			if (tempCache && !item.Closing && ReferenceEquals(item.Card.CacheMode, Subpx.LayerCache))
 				item.Card.CacheMode = null;
-			if (item.Landed && !item.Closing)
+			if (!item.Closing)
+			{
 				item.Host.UpdateItemScreenBounds(item);
+				item.Host.ArmItemDwell(item, 2200);
+			}
 		};
 		item.AnimTr.BeginAnimation(TranslateTransform.YProperty, backY);
 		item.PullSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(1.0, dur) { EasingFunction = ease });
@@ -661,9 +775,11 @@ internal sealed partial class ShotToastWin
 			{
 				var bmp = await ResolveItemBitmapAsync(item);
 				var globalRc = item.GlobalSrc;
+				string savedPath = item.SavedPath;
+				var saveTask = item.SaveTask;
 				BeginDismissItem(item, fast: true, swipeDirX: dirX, swipeDirY: dirY);
 				if (bmp != null)
-					ScrollEditWin.OpenFromBitmap(bmp, globalRc);
+					ScrollEditWin.OpenFromBitmap(bmp, globalRc, savedPath, saveTask);
 				return;
 			}
 

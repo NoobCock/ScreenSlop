@@ -160,10 +160,9 @@ internal sealed partial class StickerWin
 		double maxH = workH * 0.45;
 		fitScale = Math.Clamp(Math.Min(1.0, Math.Min(maxW / Math.Max(1, imgPxW), maxH / Math.Max(1, imgPxH))), MinZoom, 1.0);
 
-		double frameExtraDip = borderDip > 0 ? (borderDip + 1.0) * 2.0 : 2.0;
-		int frameExtraPx = (int) Math.Round(frameExtraDip * monScale);
-		int cardWpx = Math.Max(16, (int) Math.Round(imgPxW * fitScale) + frameExtraPx);
-		int cardHpx = Math.Max(16, (int) Math.Round(imgPxH * fitScale) + frameExtraPx);
+		GetExactCardDipSize(imgPxW, imgPxH, fitScale, borderDip, monScale, out double exactDipW, out double exactDipH);
+		int cardWpx = Math.Max(16, (int) Math.Round(exactDipW * monScale));
+		int cardHpx = Math.Max(16, (int) Math.Round(exactDipH * monScale));
 
 		int marginPx = (int) Math.Round(12.0 * monScale);
 		int rawX = (int) Math.Round(releaseGlobalPx.X - cardWpx * Math.Clamp(grabU, 0.0, 1.0));
@@ -172,6 +171,16 @@ internal sealed partial class StickerWin
 		int cy = Math.Clamp(rawY, workT + marginPx, Math.Max(workT + marginPx, workT + workH - cardHpx - marginPx));
 
 		targetCardGlobalPx = new PxRect(cx, cy, cardWpx, cardHpx);
+	}
+
+	internal static void GetExactCardDipSize(int imgPxW, int imgPxH, double scale, int borderDip, double ws, out double cardDipW, out double cardDipH)
+	{
+		double s = Math.Max(0.5, ws);
+		double vw = Math.Max(8.0, (imgPxW * scale) / s);
+		double vh = Math.Max(8.0, (imgPxH * scale) / s);
+		double ex = borderDip > 0 ? (borderDip + 1.0) * 2.0 : 2.0;
+		cardDipW = vw + ex;
+		cardDipH = vh + ex;
 	}
 
 	public static StickerWin SpawnCloakedAtTarget(
@@ -204,17 +213,26 @@ internal sealed partial class StickerWin
 		return win;
 	}
 
-	public void RevealFromCloak()
+	public void RevealFromCloak(bool fadeShadow = false)
 	{
 		if (_closing || _host == null || _host.Hwnd == IntPtr.Zero) return;
 		_cloakedWaiting = false;
+		_shadowGrid.BeginAnimation(UIElement.OpacityProperty, null);
+		if (fadeShadow && App.Inst.Config.AnimUi)
+		{
+			_shadowGrid.Opacity = 0.0;
+			_shadowGrid.BeginAnimation(UIElement.OpacityProperty,
+				new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(140)) { EasingFunction = Md3DecelEase.Shared });
+		}
+		else
+		{
+			_shadowGrid.Opacity = 1.0;
+		}
 		_stage.Visibility = Visibility.Visible;
 		SyncRestingLayoutAndWindow();
 		_host.MarkLayoutDirty();
 		_host.UpdateLayout();
-		_host.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
 		_host.EnsureUncloaked();
-		Win32.DwmFlush();
 	}
 
 	public static void Spawn(

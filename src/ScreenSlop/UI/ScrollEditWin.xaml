@@ -55,6 +55,52 @@
 			<Setter Property="FontSize" Value="12.5" />
 		</Style>
 
+		<Style x:Key="EdDeleteBtn" TargetType="Button">
+			<Setter Property="MinWidth" Value="34" />
+			<Setter Property="Height" Value="32" />
+			<Setter Property="Padding" Value="9,0" />
+			<Setter Property="Background" Value="Transparent" />
+			<Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+			<Setter Property="BorderThickness" Value="0" />
+			<Setter Property="Cursor" Value="Hand" />
+			<Setter Property="Focusable" Value="False" />
+			<Setter Property="Template">
+				<Setter.Value>
+					<ControlTemplate TargetType="Button">
+						<Border x:Name="Bd" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}" CornerRadius="5">
+							<ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+						</Border>
+						<ControlTemplate.Triggers>
+							<Trigger Property="IsMouseOver" Value="True">
+								<Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+							</Trigger>
+							<Trigger Property="IsPressed" Value="True">
+								<Setter TargetName="Bd" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+							</Trigger>
+							<Trigger Property="Tag" Value="Armed">
+								<Setter Property="Foreground" Value="#FFFFFF" />
+								<Setter TargetName="Bd" Property="Background" Value="#D13438" />
+							</Trigger>
+							<MultiTrigger>
+								<MultiTrigger.Conditions>
+									<Condition Property="Tag" Value="Armed" />
+									<Condition Property="IsMouseOver" Value="True" />
+								</MultiTrigger.Conditions>
+								<Setter TargetName="Bd" Property="Background" Value="#E04347" />
+							</MultiTrigger>
+							<MultiTrigger>
+								<MultiTrigger.Conditions>
+									<Condition Property="Tag" Value="Armed" />
+									<Condition Property="IsPressed" Value="True" />
+								</MultiTrigger.Conditions>
+								<Setter TargetName="Bd" Property="Background" Value="#B8292D" />
+							</MultiTrigger>
+						</ControlTemplate.Triggers>
+					</ControlTemplate>
+				</Setter.Value>
+			</Setter>
+		</Style>
+
 		<Style x:Key="EdPrimaryBtn" TargetType="Button">
 			<Setter Property="Height" Value="32" />
 			<Setter Property="Padding" Value="13,0" />
@@ -181,8 +227,18 @@
 						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE74E;" FontSize="14" />
 					</Button>
 
-					<Button x:Name="BtQuickSave" Style="{StaticResource EdBtn}" Margin="0,0,8,0">
+					<Button x:Name="BtQuickSave" Style="{StaticResource EdBtn}" Margin="0,0,2,0">
 						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE896;" FontSize="14" />
+					</Button>
+
+					<Button x:Name="BtDelete" Style="{StaticResource EdDeleteBtn}" Margin="0,0,8,0">
+						<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+							<TextBlock x:Name="IcoDelete" FontFamily="{StaticResource FluentIcons}" Text="&#xE74D;" FontSize="14" VerticalAlignment="Center" />
+							<Border x:Name="WrapDeleteConfirm" Width="0" Opacity="0" ClipToBounds="True" VerticalAlignment="Center">
+								<TextBlock x:Name="TxtDeleteConfirm" Text="确认删除" FontSize="12.5" Foreground="#FFFFFF"
+										   Margin="6,0,2,0" VerticalAlignment="Center" />
+							</Border>
+						</StackPanel>
 					</Button>
 
 					<Button x:Name="BtDone" Style="{StaticResource EdPrimaryBtn}">

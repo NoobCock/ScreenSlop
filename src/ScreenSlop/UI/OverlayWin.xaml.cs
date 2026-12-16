@@ -476,7 +476,7 @@ public partial class OverlayWin : Window
 		var globalRc = new PxRect(_shot.Vx + _sel.X, _shot.Vy + _sel.Y, _sel.W, _sel.H);
 		var meta = _shot.BuildMeta(_sel.W, _sel.H, _sel, _selHwnd);
 		HideImmediate();
-		Sfx.Play(App.Inst.Config.SfxDone);
+		Sfx.Play(App.Inst.Config.SfxDone, App.Inst.Config.SfxDoneVol);
 		StickerWin.Spawn(bmp, globalRc, new Vector(0, -1), fromToast: false, meta: meta);
 		Disengage();
 	}

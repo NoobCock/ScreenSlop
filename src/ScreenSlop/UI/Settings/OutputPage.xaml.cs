@@ -43,6 +43,7 @@ public partial class OutputPage : SettingsPage
 
 		LblSfxShutter.Text = Locale.Text("截屏触发音效（快门）", "Capture Shutter Sound");
 		LblSfxDone.Text = Locale.Text("截屏完成输出音效", "Output Complete Sound");
+		LblShutterVol.Text = LblDoneVol.Text = Locale.Text("音效音量", "Sound Volume");
 		BtnPlayShutter.ToolTip = BtnPlayDone.ToolTip = Locale.Text("试听", "Preview");
 		BtnPickShutter.ToolTip = BtnPickDone.ToolTip = Locale.Text("选择外部音频文件...", "Browse audio file...");
 
@@ -64,6 +65,10 @@ public partial class OutputPage : SettingsPage
 		SwNotify.IsChecked = c.NotifyOnSave;
 		PopulateSfxCombo(CmbSfxShutter, c.SfxShutter);
 		PopulateSfxCombo(CmbSfxDone, c.SfxDone);
+		AnnotUi.SyncPair(SldShutterVol, TxtShutterVol, c.SfxShutterVol);
+		AnnotUi.SyncPair(SldDoneVol, TxtDoneVol, c.SfxDoneVol);
+		Owner.SetSectionOpen(PnlShutterVol, !string.IsNullOrWhiteSpace(c.SfxShutter), animate: false);
+		Owner.SetSectionOpen(PnlDoneVol, !string.IsNullOrWhiteSpace(c.SfxDone), animate: false);
 
 		_varFlyout = new VarFlyout(Owner);
 		WireEvents();
@@ -117,8 +122,9 @@ public partial class OutputPage : SettingsPage
 			if (_syncingSfx || CmbSfxShutter.SelectedItem is not ComboBoxItem it) return;
 			string spec = it.Tag as string ?? "";
 			SaveUi(c => c.SfxShutter = spec);
+			Owner.SetSectionOpen(PnlShutterVol, !string.IsNullOrWhiteSpace(spec), animate: true);
 			Sfx.SyncActiveSpecs(App.Inst.Config.SfxShutter, App.Inst.Config.SfxDone);
-			Sfx.Play(spec);
+			Sfx.Play(spec, App.Inst.Config.SfxShutterVol);
 			App.Inst.NotifyActivity();
 		};
 
@@ -127,13 +133,22 @@ public partial class OutputPage : SettingsPage
 			if (_syncingSfx || CmbSfxDone.SelectedItem is not ComboBoxItem it) return;
 			string spec = it.Tag as string ?? "";
 			SaveUi(c => c.SfxDone = spec);
+			Owner.SetSectionOpen(PnlDoneVol, !string.IsNullOrWhiteSpace(spec), animate: true);
 			Sfx.SyncActiveSpecs(App.Inst.Config.SfxShutter, App.Inst.Config.SfxDone);
-			Sfx.Play(spec);
+			Sfx.Play(spec, App.Inst.Config.SfxDoneVol);
 			App.Inst.NotifyActivity();
 		};
 
-		BtnPlayShutter.Click += (_, _) => Sfx.Play(App.Inst.Config.SfxShutter);
-		BtnPlayDone.Click += (_, _) => Sfx.Play(App.Inst.Config.SfxDone);
+		AnnotUi.WireSnapPair(SldShutterVol, TxtShutterVol, [0, 25, 50, 75, 100], 2.0, 0, 100,
+			() => App.Inst.Config.SfxShutterVol, v => SaveUi(c => c.SfxShutterVol = v), liveText: false);
+		SldShutterVol.PreviewMouseLeftButtonUp += (_, _) => Sfx.Play(App.Inst.Config.SfxShutter, App.Inst.Config.SfxShutterVol);
+
+		AnnotUi.WireSnapPair(SldDoneVol, TxtDoneVol, [0, 25, 50, 75, 100], 2.0, 0, 100,
+			() => App.Inst.Config.SfxDoneVol, v => SaveUi(c => c.SfxDoneVol = v), liveText: false);
+		SldDoneVol.PreviewMouseLeftButtonUp += (_, _) => Sfx.Play(App.Inst.Config.SfxDone, App.Inst.Config.SfxDoneVol);
+
+		BtnPlayShutter.Click += (_, _) => Sfx.Play(App.Inst.Config.SfxShutter, App.Inst.Config.SfxShutterVol);
+		BtnPlayDone.Click += (_, _) => Sfx.Play(App.Inst.Config.SfxDone, App.Inst.Config.SfxDoneVol);
 
 		BtnPickShutter.Click += (_, _) => PickExternalAudio(isDoneSlot: false);
 		BtnPickDone.Click += (_, _) => PickExternalAudio(isDoneSlot: true);
@@ -278,17 +293,19 @@ public partial class OutputPage : SettingsPage
 		{
 			App.Inst.Config.SfxDone = path;
 			PopulateSfxCombo(CmbSfxDone, path);
+			Owner.SetSectionOpen(PnlDoneVol, true, animate: true);
 		}
 		else
 		{
 			App.Inst.Config.SfxShutter = path;
 			PopulateSfxCombo(CmbSfxShutter, path);
+			Owner.SetSectionOpen(PnlShutterVol, true, animate: true);
 		}
 		App.Inst.Config.Save();
 		_syncingSfx = false;
 
 		Sfx.SyncActiveSpecs(App.Inst.Config.SfxShutter, App.Inst.Config.SfxDone);
-		Sfx.ReloadAndPlayExternal(path);
+		Sfx.ReloadAndPlayExternal(path, isDoneSlot ? App.Inst.Config.SfxDoneVol : App.Inst.Config.SfxShutterVol);
 		App.Inst.NotifyActivity();
 	}
 }

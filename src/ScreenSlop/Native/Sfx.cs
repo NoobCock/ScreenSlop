@@ -45,7 +45,7 @@ public static unsafe class Sfx
 	}
 
 	private readonly record struct LiveVoice(IntPtr HWave, IntPtr Hdr);
-	private readonly record struct Cmd(int Kind, string Spec, bool ForceReload); // 0=Play, 1=Preload, 3=Stop
+	private readonly record struct Cmd(int Kind, string Spec, bool ForceReload, float Gain = 1.0f); // 0=Play, 1=Preload, 3=Stop
 
 	private static readonly object QueueLock = new();
 	private static readonly object WorkingSetLock = new();
@@ -128,31 +128,34 @@ public static unsafe class Sfx
 					if (!IsPreset(trimmed) && !trimmed.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
 						PreloadExternalMediaPlayer(trimmed);
 					else
-						Queue.Enqueue(new Cmd(1, trimmed, ForceReload: false));
+						Queue.Enqueue(new Cmd(1, trimmed, ForceReload: false, Gain: 1.0f));
 				}
 			}
 			Monitor.Pulse(QueueLock);
 		}
 	}
 
-	public static void ReloadAndPlayExternal(string? spec)
+	public static void ReloadAndPlayExternal(string? spec, int volPct = 100)
 	{
 		if (_stopping || string.IsNullOrWhiteSpace(spec)) return;
+		float gain = Math.Clamp(volPct, 0, 100) / 100.0f;
 		WasapiMixer.SetKeepAliveWanted(true);
 		WasapiMixer.EnsureRunning();
 
 		string trimmed = spec.Trim();
 		if (!IsPreset(trimmed) && !trimmed.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
 		{
-			PlayExternalMediaPlayer(trimmed, forceReload: true);
+			if (gain > 0.0001f)
+				PlayExternalMediaPlayer(trimmed, forceReload: true, gain);
 			return;
 		}
 
 		EnsureWorker();
 		lock (QueueLock)
 		{
-			Queue.Enqueue(new Cmd(1, trimmed, ForceReload: true));
-			Queue.Enqueue(new Cmd(0, trimmed, ForceReload: false));
+			Queue.Enqueue(new Cmd(1, trimmed, ForceReload: true, Gain: 1.0f));
+			if (gain > 0.0001f)
+				Queue.Enqueue(new Cmd(0, trimmed, ForceReload: false, Gain: gain));
 			Monitor.Pulse(QueueLock);
 		}
 	}
@@ -166,25 +169,26 @@ public static unsafe class Sfx
 		WasapiMixer.SetKeepAliveWanted(hasAny);
 	}
 
-	public static void Play(string? spec)
+	public static void Play(string? spec, int volPct = 100)
 	{
-		if (_stopping || string.IsNullOrWhiteSpace(spec)) return;
+		if (_stopping || string.IsNullOrWhiteSpace(spec) || volPct <= 0) return;
+		float gain = Math.Clamp(volPct, 0, 100) / 100.0f;
 		string trimmed = spec.Trim();
 
 		// Ultra-fast ~2us lock-free trigger direct to D0 WASAPI real-time mixer (zero worker queue hop, zero disk/GC!)
-		if (Cache.TryGetValue(trimmed, out var readyClip) && WasapiMixer.IsHealthy && WasapiMixer.TryTrigger(readyClip))
+		if (Cache.TryGetValue(trimmed, out var readyClip) && WasapiMixer.IsHealthy && WasapiMixer.TryTrigger(readyClip, gain))
 			return;
 
 		if (!IsPreset(trimmed) && !trimmed.EndsWith(".wav", StringComparison.OrdinalIgnoreCase))
 		{
-			PlayExternalMediaPlayer(trimmed, forceReload: false);
+			PlayExternalMediaPlayer(trimmed, forceReload: false, gain);
 			return;
 		}
 
 		EnsureWorker();
 		lock (QueueLock)
 		{
-			Queue.Enqueue(new Cmd(0, trimmed, ForceReload: false));
+			Queue.Enqueue(new Cmd(0, trimmed, ForceReload: false, Gain: gain));
 			Monitor.Pulse(QueueLock);
 		}
 	}
@@ -208,13 +212,14 @@ public static unsafe class Sfx
 		});
 	}
 
-	private static void PlayExternalMediaPlayer(string spec, bool forceReload)
+	private static void PlayExternalMediaPlayer(string spec, bool forceReload, float gain)
 	{
 		Application.Current?.Dispatcher.BeginInvoke(() =>
 		{
 			try
 			{
 				string full = Path.GetFullPath(spec);
+				double vol = Math.Clamp(gain, 0.0, 1.0);
 				if (!forceReload)
 				{
 					for (int i = 0; i < ExtPlayerLoadedSpecs.Length; i++)
@@ -222,6 +227,7 @@ public static unsafe class Sfx
 						if (string.Equals(ExtPlayerLoadedSpecs[i], full, StringComparison.OrdinalIgnoreCase))
 						{
 							var cachedMp = ExtPlayers[i];
+							cachedMp.Volume = vol;
 							cachedMp.Position = TimeSpan.Zero;
 							cachedMp.Play();
 							return;
@@ -233,6 +239,7 @@ public static unsafe class Sfx
 				var mp = ExtPlayers[slot];
 				mp.Stop();
 				mp.Open(new Uri(full));
+				mp.Volume = vol;
 				ExtPlayerLoadedSpecs[slot] = full;
 				mp.Play();
 			}
@@ -282,7 +289,7 @@ public static unsafe class Sfx
 				switch (cmd.Kind)
 				{
 					case 0:
-						PlayPcmOnWorker(cmd.Spec);
+						PlayPcmOnWorker(cmd.Spec, cmd.Gain);
 						break;
 					case 1:
 						EnsureClipLoaded(cmd.Spec, cmd.ForceReload);
@@ -296,17 +303,17 @@ public static unsafe class Sfx
 		ReleaseAllCachedClips();
 	}
 
-	private static void PlayPcmOnWorker(string spec)
+	private static void PlayPcmOnWorker(string spec, float gain)
 	{
 		var clip = EnsureClipLoaded(spec, forceReload: false);
 		if (clip == null)
 		{
 			if (!IsPreset(spec))
-				PlayExternalMediaPlayer(spec, forceReload: false);
+				PlayExternalMediaPlayer(spec, forceReload: false, gain);
 			return;
 		}
 
-		if (WasapiMixer.TryTrigger(clip))
+		if (WasapiMixer.TryTrigger(clip, gain))
 		{
 			// Give freshly started WasapiMixer up to 25ms on first cold boot if needed; if WASAPI has no device, fall back to waveOut
 			if (WasapiMixer.IsHealthy)
@@ -316,14 +323,17 @@ public static unsafe class Sfx
 				return;
 		}
 
-		PlayFallbackWaveOut(clip);
+		PlayFallbackWaveOut(clip, gain);
 	}
 
-	private static void PlayFallbackWaveOut(PcmClip clip)
+	private static void PlayFallbackWaveOut(PcmClip clip, float gain)
 	{
 		var localFmt = clip.Fmt;
 		if (Win32.waveOutOpen(out IntPtr hw, Win32.WAVE_MAPPER, ref localFmt, IntPtr.Zero, IntPtr.Zero, 0) != 0 || hw == IntPtr.Zero)
 			return;
+
+		ushort chVol = (ushort) Math.Clamp((int) Math.Round(gain * 65535.0f), 0, 65535);
+		Win32.waveOutSetVolume(hw, (uint) chVol | ((uint) chVol << 16));
 
 		uint hdrSz = (uint) Marshal.SizeOf<Win32.WAVEHDR>();
 		IntPtr hdrPtr = Marshal.AllocHGlobal((int) hdrSz);

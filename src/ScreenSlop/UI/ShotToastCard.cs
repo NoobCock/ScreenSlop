@@ -199,6 +199,10 @@ internal sealed partial class ShotToastWin
 		else
 			StartPhotoAnim(item, u, wasEmpty);
 
+		UpdateItemScreenBounds(item);
+		EnsureHitTimerRunning();
+		PollCursorHit();
+
 		return item;
 	}
 

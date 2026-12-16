@@ -37,8 +37,9 @@ internal sealed class StickerMesh
 	private double _pullScale = 1.0;
 	private readonly double _jelly = Math.Clamp(App.Inst.Config.JellyStrength / 100.0, 0.0, 2.0);
 
-	// 0 = dragging, 1 = settling to sticker, 2 = reverting to toast
+	// 0 = dragging, 1 = settling to sticker, 2 = reverting to toast, 3 = waiting for sticker HWND D3D9 present
 	private int _phase;
+	private int _handoffFrames;
 	private long _lastTicks;
 	private double _phaseElapsed;
 	private bool _active;
@@ -132,18 +133,16 @@ internal sealed class StickerMesh
 		Panel.SetZIndex(_vp, 9999);
 	}
 
-	public static BitmapSource BakeCardTexture(BitmapSource screenshot, double cardW, double cardH, int borderDip, double dpiScale)
+	public static BitmapSource BakeCardTexture(BitmapSource screenshot, double exactDipW, double exactDipH, int borderDip, double dpiScale)
 	{
 		double ws = Math.Max(0.5, dpiScale);
-		int pxW = Math.Clamp((int) Math.Round(cardW * ws), 32, 2048);
-		int pxH = Math.Clamp((int) Math.Round(cardH * ws), 32, 2048);
+		int pxW = Math.Clamp((int) Math.Round(exactDipW * ws), 16, 4096);
+		int pxH = Math.Clamp((int) Math.Round(exactDipH * ws), 16, 4096);
 
-		double dipW = pxW / ws;
-		double dipH = pxH / ws;
 		double pad = Math.Max(0, borderDip);
 		double ex = pad > 0 ? (pad + 1.0) * 2.0 : 2.0;
-		double vw = Math.Max(8.0, dipW - ex);
-		double vh = Math.Max(8.0, dipH - ex);
+		double vw = Math.Max(8.0, exactDipW - ex);
+		double vh = Math.Max(8.0, exactDipH - ex);
 		StickerWin.CalcCardRadii(vw, vh, pad, out double outerRad, out double innerRad);
 
 		var img = new Image
@@ -151,34 +150,38 @@ internal sealed class StickerMesh
 			Source = screenshot,
 			Width = vw,
 			Height = vh,
-			Stretch = Stretch.Fill
+			Stretch = Stretch.Fill,
+			SnapsToDevicePixels = false
 		};
 		RenderOptions.SetBitmapScalingMode(img, BitmapScalingMode.HighQuality);
 
-		var inner = new Border
+		var inner = new Canvas
 		{
 			Width = vw,
 			Height = vh,
 			Clip = new RectangleGeometry(new Rect(0, 0, vw, vh), innerRad, innerRad),
-			Child = img
+			Background = new SolidColorBrush(Color.FromRgb(22, 24, 29)),
+			SnapsToDevicePixels = false
 		};
+		inner.Children.Add(img);
 
 		var outer = new Border
 		{
-			Width = dipW,
-			Height = dipH,
+			Width = exactDipW,
+			Height = exactDipH,
 			Padding = new Thickness(pad),
 			BorderThickness = new Thickness(1),
 			CornerRadius = new CornerRadius(outerRad),
 			Background = pad > 0 ? StickerWin.CardPadBgBrush : Brushes.Transparent,
 			BorderBrush = pad > 0 ? StickerWin.CardPadBorderBrush : StickerWin.CardFramelessBorderBrush,
-			Child = inner
+			Child = inner,
+			SnapsToDevicePixels = false
 		};
 
-		outer.Measure(new Size(dipW, dipH));
-		outer.Arrange(new Rect(0, 0, dipW, dipH));
+		outer.Measure(new Size(exactDipW, exactDipH));
+		outer.Arrange(new Rect(0, 0, exactDipW, exactDipH));
 
-		var rtb = new RenderTargetBitmap(pxW, pxH, 96.0 * ws, 96.0 * ws, PixelFormats.Pbgra32);
+		var rtb = new RenderTargetBitmap(pxW, pxH, 96.0 * (pxW / exactDipW), 96.0 * (pxH / exactDipH), PixelFormats.Pbgra32);
 		rtb.Render(outer);
 		rtb.Freeze();
 		return rtb;
@@ -231,9 +234,53 @@ internal sealed class StickerMesh
 		}
 	}
 
-	public void RevertToOrigin(Action onReverted)
+	public Rect GetLiveBoundsDip()
 	{
-		_targetDip = _originDip;
+		double minX = double.MaxValue, minY = double.MaxValue;
+		double maxX = double.MinValue, maxY = double.MinValue;
+		for (int i = 0; i < VertCount; i++)
+		{
+			double x = _px[i], y = _py[i];
+			if (x < minX) minX = x;
+			if (x > maxX) maxX = x;
+			if (y < minY) minY = y;
+			if (y > maxY) maxY = y;
+		}
+		return new Rect(minX, minY, Math.Max(1.0, maxX - minX), Math.Max(1.0, maxY - minY));
+	}
+
+	public Rect RegrabInFlight(Point grabRootDip, out double uGrab, out double vGrab)
+	{
+		Rect cur = GetLiveBoundsDip();
+		_originDip = cur;
+		uGrab = Math.Clamp((grabRootDip.X - cur.X) / Math.Max(1.0, cur.Width), 0.05, 0.95);
+		vGrab = Math.Clamp((grabRootDip.Y - cur.Y) / Math.Max(1.0, cur.Height), 0.05, 0.95);
+		_uGrab = uGrab;
+		_vGrab = vGrab;
+		for (int r = 0; r < GridN; r++)
+		{
+			double v = r / (double) Div;
+			for (int c = 0; c < GridN; c++)
+			{
+				double u = c / (double) Div;
+				double du = u - _uGrab, dv = v - _vGrab;
+				_grabDist[r * GridN + c] = Math.Sqrt(du * du + dv * dv);
+			}
+		}
+		_leadOffset = default;
+		_prevLeadOffset = default;
+		_leadVel = default;
+		_pullScale = 1.0;
+		_onReverted = null;
+		_phase = 0;
+		_phaseElapsed = 0;
+		_lastTicks = Stopwatch.GetTimestamp();
+		return cur;
+	}
+
+	public void RevertToOrigin(Action onReverted, Rect? overrideOriginDip = null)
+	{
+		_targetDip = overrideOriginDip ?? _originDip;
 		_onReverted = onReverted;
 		_phase = 2;
 		_phaseElapsed = 0;
@@ -290,6 +337,20 @@ internal sealed class StickerMesh
 			return;
 		}
 
+		if (_phase == 3)
+		{
+			if (--_handoffFrames <= 0)
+			{
+				var finCb = _onFinished;
+				_cloakedSticker = null;
+				_onFinished = null;
+				_onReverted = null;
+				StopLoop();
+				finCb?.Invoke();
+			}
+			return;
+		}
+
 		double maxErr = 0.0;
 		double maxSpd = 0.0;
 		for (int s = 0; s < steps; s++)
@@ -302,20 +363,22 @@ internal sealed class StickerMesh
 			SnapVerticesToRect(_targetDip);
 			FlushPositions();
 
-			int finishedPhase = _phase;
-			var sticker = _cloakedSticker;
-			var finCb = _onFinished;
+			if (_phase == 1 && _cloakedSticker != null)
+			{
+				// Stage real sticker window first and keep mesh on screen for 2 MIL render frames so cross-HWND swap never blinks blank
+				_cloakedSticker.RevealFromCloak(fadeShadow: true);
+				_cloakedSticker = null;
+				_phase = 3;
+				_handoffFrames = 2;
+				return;
+			}
+
 			var revCb = _onReverted;
 			_cloakedSticker = null;
 			_onFinished = null;
 			_onReverted = null;
-
-			if (finishedPhase == 1 && sticker != null)
-				sticker.RevealFromCloak();
-
 			StopLoop();
-			if (finishedPhase == 1) finCb?.Invoke();
-			else revCb?.Invoke();
+			revCb?.Invoke();
 		}
 	}
 

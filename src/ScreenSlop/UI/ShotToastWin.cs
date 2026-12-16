@@ -39,11 +39,12 @@ internal sealed partial class ShotToastWin
 		_hMon = hMon;
 		_root = new Canvas
 		{
-			Background = null,
+			Background = Brushes.Transparent,
 			ClipToBounds = true,
 			SnapsToDevicePixels = false,
 			UseLayoutRounding = false
 		};
+		_root.MouseDown += OnRootMouseDown;
 	}
 
 	public static bool HasActiveItems

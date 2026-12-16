@@ -8,6 +8,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Shapes;
+using System.Windows.Threading;
 using Microsoft.Win32;
 
 using ScreenSlop.Annotations;
@@ -26,6 +27,8 @@ public partial class ScrollEditWin
 
 	private bool _propLogicalOpen;
 	private int _propAnimTok;
+	private bool _deleteArmed;
+	private DispatcherTimer? _deleteArmTimer;
 
 	public void ApplyEditorTheme(bool dark)
 	{
@@ -57,6 +60,10 @@ public partial class ScrollEditWin
 		BtCopyOnly.ToolTip = Locale.Text("复制到剪贴板 (Ctrl+C)", "Copy to Clipboard (Ctrl+C)");
 		BtSaveAs.ToolTip = Locale.Text("另存为 (Ctrl+S)", "Save As (Ctrl+S)");
 		BtQuickSave.ToolTip = Locale.Text("快速保存", "Quick Save");
+		BtDelete.ToolTip = Locale.Text("删除截图", "Delete Screenshot");
+		TxtDeleteConfirm.Text = Locale.Text("确认删除", "Confirm Delete");
+		if (_deleteArmed)
+			DisarmDeleteConfirm(animate: false);
 		BtDone.ToolTip = Locale.Text("完成并关闭 (Enter)", "Done & Close (Enter)");
 		TxtDone.Text = Locale.Text("完成", "Done");
 
@@ -107,7 +114,19 @@ public partial class ScrollEditWin
 		BtCopyOnly.Click += (_, _) => CopyOnly();
 		BtSaveAs.Click += async (_, _) => await SaveAsAsync();
 		BtQuickSave.Click += async (_, _) => await QuickSaveAndCloseAsync();
+		BtDelete.Click += async (_, _) => await OnDeleteClickedAsync();
 		BtDone.Click += async (_, _) => await DoneAndCloseAsync();
+
+		PreviewMouseDown += (_, _) =>
+		{
+			if (_deleteArmed && !BtDelete.IsMouseOver)
+				DisarmDeleteConfirm(animate: true);
+		};
+		Deactivated += (_, _) =>
+		{
+			if (_deleteArmed)
+				DisarmDeleteConfirm(animate: false);
+		};
 
 		BtFontDec.Click += (_, _) => SetFontSz(Math.Max(10, _fontSz - 2));
 		BtFontInc.Click += (_, _) => SetFontSz(Math.Min(128, _fontSz + 2));
@@ -670,6 +689,7 @@ public partial class ScrollEditWin
 
 		if (k == Key.Escape)
 		{
+			if (_deleteArmed) { DisarmDeleteConfirm(animate: true); e.Handled = true; return; }
 			if (_cropping) { ExitCropMode(); e.Handled = true; return; }
 			if (_active != null || _tool != ToolKind.None)
 			{
@@ -753,7 +773,7 @@ public partial class ScrollEditWin
 
 		Hide();
 		if (App.TryInst != null)
-			Sfx.Play(App.TryInst.Config.SfxDone);
+			Sfx.Play(App.TryInst.Config.SfxDone, App.TryInst.Config.SfxDoneVol);
 		StickerWin.Spawn(bmp, startRc, new Vector(0, -1), fromToast: true, meta: meta);
 		Close();
 	}
@@ -763,7 +783,7 @@ public partial class ScrollEditWin
 		CommitInlineText();
 		Exporter.CopyCapture(_shot, ActiveExportRect(), _items);
 		if (App.TryInst != null)
-			Sfx.Play(App.TryInst.Config.SfxDone);
+			Sfx.Play(App.TryInst.Config.SfxDone, App.TryInst.Config.SfxDoneVol);
 	}
 
 	private async Task DoneAndCloseAsync()
@@ -790,6 +810,90 @@ public partial class ScrollEditWin
 		Hide();
 		await Exporter.QuickSaveOutputAsync(shot, rc, items, cfg);
 		Close();
+	}
+
+	private async Task OnDeleteClickedAsync()
+	{
+		if (!_deleteArmed)
+		{
+			ArmDeleteConfirm();
+			return;
+		}
+
+		_deleteArmTimer?.Stop();
+		_deleteArmed = false;
+		Hide();
+
+		string path = _linkedFilePath;
+		if (string.IsNullOrEmpty(path) && _linkedSaveTask != null)
+		{
+			try { path = await _linkedSaveTask; }
+			catch { }
+		}
+
+		if (!string.IsNullOrEmpty(path) && File.Exists(path))
+		{
+			try { Win32.MoveToRecycleBin(path); }
+			catch { }
+		}
+
+		Close();
+	}
+
+	private void ArmDeleteConfirm()
+	{
+		_deleteArmed = true;
+		BtDelete.Tag = "Armed";
+
+		TxtDeleteConfirm.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+		double targetW = Math.Ceiling(TxtDeleteConfirm.DesiredSize.Width) + 2.0;
+
+		WrapDeleteConfirm.BeginAnimation(WidthProperty, null);
+		WrapDeleteConfirm.BeginAnimation(OpacityProperty, null);
+		if (App.TryInst?.Config.AnimUi ?? true)
+		{
+			var dur = TimeSpan.FromMilliseconds(190);
+			var ease = Md3DecelEase.Shared;
+			WrapDeleteConfirm.BeginAnimation(WidthProperty, new DoubleAnimation(WrapDeleteConfirm.ActualWidth, targetW, dur) { EasingFunction = ease });
+			WrapDeleteConfirm.BeginAnimation(OpacityProperty, new DoubleAnimation(WrapDeleteConfirm.Opacity, 1.0, TimeSpan.FromMilliseconds(150)) { EasingFunction = ease });
+		}
+		else
+		{
+			WrapDeleteConfirm.Width = targetW;
+			WrapDeleteConfirm.Opacity = 1.0;
+		}
+
+		_deleteArmTimer ??= new DispatcherTimer { Interval = TimeSpan.FromSeconds(3.0) };
+		_deleteArmTimer.Stop();
+		_deleteArmTimer.Tick -= OnDeleteArmTimeout;
+		_deleteArmTimer.Tick += OnDeleteArmTimeout;
+		_deleteArmTimer.Start();
+	}
+
+	private void OnDeleteArmTimeout(object? sender, EventArgs e)
+		=> DisarmDeleteConfirm(animate: true);
+
+	private void DisarmDeleteConfirm(bool animate)
+	{
+		_deleteArmTimer?.Stop();
+		if (!_deleteArmed && BtDelete.Tag == null) return;
+		_deleteArmed = false;
+		BtDelete.Tag = null;
+
+		WrapDeleteConfirm.BeginAnimation(WidthProperty, null);
+		WrapDeleteConfirm.BeginAnimation(OpacityProperty, null);
+		if (animate && (App.TryInst?.Config.AnimUi ?? true))
+		{
+			var dur = TimeSpan.FromMilliseconds(160);
+			var ease = Md3DecelEase.Shared;
+			WrapDeleteConfirm.BeginAnimation(WidthProperty, new DoubleAnimation(WrapDeleteConfirm.ActualWidth, 0.0, dur) { EasingFunction = ease });
+			WrapDeleteConfirm.BeginAnimation(OpacityProperty, new DoubleAnimation(WrapDeleteConfirm.Opacity, 0.0, TimeSpan.FromMilliseconds(110)) { EasingFunction = ease });
+		}
+		else
+		{
+			WrapDeleteConfirm.Width = 0.0;
+			WrapDeleteConfirm.Opacity = 0.0;
+		}
 	}
 
 	private async Task SaveAsAsync()

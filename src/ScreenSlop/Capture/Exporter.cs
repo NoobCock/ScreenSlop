@@ -133,13 +133,9 @@ public static class Exporter
 
 	private static bool NeedFullToastBmp(AppConfig cfg, bool expectSavedFile, string ext)
 	{
-		if (!expectSavedFile) return true;
-		if (cfg.AnyGestureUses(ToastAct.PinSticker) || cfg.AnyGestureUses(ToastAct.CopyImage))
-			return true;
-		bool lossy = ext is not (".png" or ".bmp");
-		if (lossy && (cfg.AnyGestureUses(ToastAct.BuiltInEditor) || cfg.AnyGestureUses(ToastAct.QuickSave) || cfg.AnyGestureUses(ToastAct.SaveAs)))
-			return true;
-		return false;
+		// RetainedRaw is ref-counted (zero copy) and dropped automatically once lossless SaveTask finishes, so mid-flight gestures at t=0ms never stall
+		_ = cfg; _ = expectSavedFile; _ = ext;
+		return true;
 	}
 
 	public static async Task SaveAsOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, string path, AppConfig cfg)
@@ -151,7 +147,7 @@ public static class Exporter
 		string ext = Path.GetExtension(path).ToLowerInvariant();
 		if (string.IsNullOrEmpty(ext)) ext = cfg.DefaultExt;
 
-		Sfx.Play(cfg.SfxDone);
+		Sfx.Play(cfg.SfxDone, cfg.SfxDoneVol);
 		ToastItem? toast = null;
 		if (cfg.ShotAnim is 1 or 2)
 		{
@@ -225,7 +221,7 @@ public static class Exporter
 		long clipSeq = doCopy ? Interlocked.Increment(ref _latestClipSeq) : 0;
 		var (targetDir, targetPath) = doSave ? NameFmt.AllocateSavePath(cfg, ext, meta) : ("", "");
 
-		Sfx.Play(cfg.SfxDone);
+		Sfx.Play(cfg.SfxDone, cfg.SfxDoneVol);
 		ToastItem? toast = null;
 		if (cfg.ShotAnim is 1 or 2)
 		{

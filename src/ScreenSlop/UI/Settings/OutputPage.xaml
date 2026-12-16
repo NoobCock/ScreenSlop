@@ -177,53 +177,97 @@
 	</Border>
 
 	<Border Style="{StaticResource SettingCard}"
-			Tag="截屏触发音效 快门 声音 音频 shutter sound audio sfx">
-		<Grid>
-			<Grid.ColumnDefinitions>
-				<ColumnDefinition Width="*" />
-				<ColumnDefinition Width="Auto" />
-			</Grid.ColumnDefinitions>
-			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE767;" FontSize="16"
-						   Width="18" TextAlignment="Center"
-						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-				<TextBlock x:Name="LblSfxShutter" Text="截屏触发音效（快门）" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-			</StackPanel>
-			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-				<ComboBox x:Name="CmbSfxShutter" Width="168" VerticalAlignment="Center" />
-				<Button x:Name="BtnPlayShutter" Width="32" Height="32" Padding="0" Margin="6,0,6,0">
-					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE768;" FontSize="12.5" />
-				</Button>
-				<Button x:Name="BtnPickShutter" Width="32" Height="32" Padding="0">
-					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xED25;" FontSize="13.5" />
-				</Button>
-			</StackPanel>
-		</Grid>
+			Tag="截屏触发音效 快门 声音 音频 音量 shutter sound audio sfx volume">
+		<StackPanel>
+			<Grid MinHeight="32">
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="Auto" />
+				</Grid.ColumnDefinitions>
+				<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE767;" FontSize="16"
+							   Width="18" TextAlignment="Center"
+							   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+					<TextBlock x:Name="LblSfxShutter" Text="截屏触发音效（快门）" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+				</StackPanel>
+				<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+					<ComboBox x:Name="CmbSfxShutter" Width="168" VerticalAlignment="Center" />
+					<Button x:Name="BtnPlayShutter" Width="32" Height="32" Padding="0" Margin="6,0,6,0">
+						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE768;" FontSize="12.5" />
+					</Button>
+					<Button x:Name="BtnPickShutter" Width="32" Height="32" Padding="0">
+						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xED25;" FontSize="13.5" />
+					</Button>
+				</StackPanel>
+			</Grid>
+
+			<Border x:Name="PnlShutterVol" Visibility="Collapsed" ClipToBounds="True">
+				<StackPanel>
+					<Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
+					<Grid MinHeight="32" Margin="30,0,0,0">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="*" />
+							<ColumnDefinition Width="Auto" />
+						</Grid.ColumnDefinitions>
+						<TextBlock x:Name="LblShutterVol" Text="音效音量" FontSize="13.5"
+								   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+						<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+							<Slider x:Name="SldShutterVol" Width="136" Minimum="0" Maximum="100"
+									Ticks="25,50,75" TickPlacement="BottomRight" VerticalAlignment="Center" />
+							<TextBox x:Name="TxtShutterVol" Style="{StaticResource CompactNumBox}" Margin="8,0,5,0" />
+							<TextBlock Text="%" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+						</StackPanel>
+					</Grid>
+				</StackPanel>
+			</Border>
+		</StackPanel>
 	</Border>
 
 	<Border Style="{StaticResource SettingCard}"
-			Tag="截屏完成输出音效 提示音 声音 音频 complete done output sound audio sfx">
-		<Grid>
-			<Grid.ColumnDefinitions>
-				<ColumnDefinition Width="*" />
-				<ColumnDefinition Width="Auto" />
-			</Grid.ColumnDefinitions>
-			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE767;" FontSize="16"
-						   Width="18" TextAlignment="Center"
-						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
-				<TextBlock x:Name="LblSfxDone" Text="截屏完成输出音效" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
-			</StackPanel>
-			<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-				<ComboBox x:Name="CmbSfxDone" Width="168" VerticalAlignment="Center" />
-				<Button x:Name="BtnPlayDone" Width="32" Height="32" Padding="0" Margin="6,0,6,0">
-					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE768;" FontSize="12.5" />
-				</Button>
-				<Button x:Name="BtnPickDone" Width="32" Height="32" Padding="0">
-					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xED25;" FontSize="13.5" />
-				</Button>
-			</StackPanel>
-		</Grid>
+			Tag="截屏完成输出音效 提示音 声音 音频 音量 complete done output sound audio sfx volume">
+		<StackPanel>
+			<Grid MinHeight="32">
+				<Grid.ColumnDefinitions>
+					<ColumnDefinition Width="*" />
+					<ColumnDefinition Width="Auto" />
+				</Grid.ColumnDefinitions>
+				<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+					<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE767;" FontSize="16"
+							   Width="18" TextAlignment="Center"
+							   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+					<TextBlock x:Name="LblSfxDone" Text="截屏完成输出音效" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+				</StackPanel>
+				<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+					<ComboBox x:Name="CmbSfxDone" Width="168" VerticalAlignment="Center" />
+					<Button x:Name="BtnPlayDone" Width="32" Height="32" Padding="0" Margin="6,0,6,0">
+						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE768;" FontSize="12.5" />
+					</Button>
+					<Button x:Name="BtnPickDone" Width="32" Height="32" Padding="0">
+						<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xED25;" FontSize="13.5" />
+					</Button>
+				</StackPanel>
+			</Grid>
+
+			<Border x:Name="PnlDoneVol" Visibility="Collapsed" ClipToBounds="True">
+				<StackPanel>
+					<Border Height="1" Background="{DynamicResource CardStrokeColorDefaultBrush}" Margin="30,12,0,12" />
+					<Grid MinHeight="32" Margin="30,0,0,0">
+						<Grid.ColumnDefinitions>
+							<ColumnDefinition Width="*" />
+							<ColumnDefinition Width="Auto" />
+						</Grid.ColumnDefinitions>
+						<TextBlock x:Name="LblDoneVol" Text="音效音量" FontSize="13.5"
+								   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+						<StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+							<Slider x:Name="SldDoneVol" Width="136" Minimum="0" Maximum="100"
+									Ticks="25,50,75" TickPlacement="BottomRight" VerticalAlignment="Center" />
+							<TextBox x:Name="TxtDoneVol" Style="{StaticResource CompactNumBox}" Margin="8,0,5,0" />
+							<TextBlock Text="%" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+						</StackPanel>
+					</Grid>
+				</StackPanel>
+			</Border>
+		</StackPanel>
 	</Border>
 
 	<Border Style="{StaticResource SettingCard}"

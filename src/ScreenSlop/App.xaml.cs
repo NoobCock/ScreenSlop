@@ -469,7 +469,7 @@ public partial class App : Application
 				for (int i = _overlayStack.Count - 1; i >= 0; i--)
 					_overlayStack[i].CollectSnapTargets(priorityRects);
 
-				Sfx.Play(Config.SfxShutter);
+				Sfx.Play(Config.SfxShutter, Config.SfxShutterVol);
 				var shot = Shot.Capture(excludeSnap, priorityRects, includeCursor: Config.CaptureCursor);
 				var nextOv = RentOverlay();
 
@@ -478,7 +478,7 @@ public partial class App : Application
 			}
 			else
 			{
-				Sfx.Play(Config.SfxShutter);
+				Sfx.Play(Config.SfxShutter, Config.SfxShutterVol);
 				PxRect? ovBox = prevTop?.CurrentBox is { Empty: false } ob ? ob : null;
 				var grab = Shot.GrabDirect(mode, Config.FullAllMonitors, ignoreSelf, ovBox, includeCursor: Config.CaptureCursor);
 				_ = Exporter.DispatchFastGrabOutput(grab, Config);
@@ -497,7 +497,7 @@ public partial class App : Application
 
 	private void TriggerFastDirectHotkey(int mode)
 	{
-		Sfx.Play(Config.SfxShutter);
+		Sfx.Play(Config.SfxShutter, Config.SfxShutterVol);
 		IntPtr ownHwnd = MainWin?.Hwnd ?? IntPtr.Zero;
 		IntPtr ignoreSelf = Config.ExcludeSelf ? ownHwnd : IntPtr.Zero;
 		PxRect? ovBox = TopOverlay?.CurrentBox is { Empty: false } ob ? ob : null;

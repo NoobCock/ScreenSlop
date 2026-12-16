@@ -389,6 +389,33 @@ internal static class Win32
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern uint RegisterClipboardFormat(string lpszFormat);
 
 	[DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern bool Shell_NotifyIcon(uint dwMessage, ref NOTIFYICONDATA lpData);
+	[DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern int SHFileOperationW(ref SHFILEOPSTRUCTW lpFileOp);
+
+	[StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+	private struct SHFILEOPSTRUCTW
+	{
+		public IntPtr hwnd;
+		public uint wFunc;
+		public string pFrom;
+		public string? pTo;
+		public ushort fFlags;
+		public int fAnyOperationsAborted;
+		public IntPtr hNameMappings;
+		public string? lpszProgressTitle;
+	}
+
+	public static bool MoveToRecycleBin(string fullPath)
+	{
+		if (string.IsNullOrWhiteSpace(fullPath) || !System.IO.File.Exists(fullPath))
+			return false;
+		var op = new SHFILEOPSTRUCTW
+		{
+			wFunc = 0x0003, // FO_DELETE
+			pFrom = fullPath + "\0\0",
+			fFlags = 0x0040 | 0x0010 | 0x0400 | 0x0004 // FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT
+		};
+		return SHFileOperationW(ref op) == 0 && op.fAnyOperationsAborted == 0;
+	}
 
 	public const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
 	public const int ERROR_WORKING_SET_QUOTA = 1453;
@@ -458,6 +485,7 @@ internal static class Win32
 	[DllImport("winmm.dll")] public static extern int waveOutUnprepareHeader(IntPtr hWaveOut, IntPtr lpWaveOutHdr, uint uSize);
 	[DllImport("winmm.dll")] public static extern int waveOutReset(IntPtr hWaveOut);
 	[DllImport("winmm.dll")] public static extern int waveOutClose(IntPtr hWaveOut);
+	[DllImport("winmm.dll")] public static extern int waveOutSetVolume(IntPtr hWaveOut, uint dwVolume);
 
 	public static unsafe void ComRelease(ref IntPtr pUnk)
 	{
