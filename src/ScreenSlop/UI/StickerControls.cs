@@ -486,7 +486,9 @@ internal sealed partial class StickerWin
 		CloseContextMenu();
 		var cropped = ExtractVisibleCroppedBitmap();
 		var rc = GetVisibleCardGlobalPx();
-		ScrollEditWin.OpenFromBitmap(cropped, rc);
+		bool hasRim = _borderDip > 0;
+		_stage.IsHitTestVisible = false;
+		ScrollEditWin.OpenFromBitmap(cropped, rc, launchFromGlobalPx: rc, fromWhiteRim: hasRim, onFirstFrame: CloseImmediate);
 	}
 
 	private async void SaveStickerAs()

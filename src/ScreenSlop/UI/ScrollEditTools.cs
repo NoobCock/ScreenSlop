@@ -29,6 +29,16 @@ public partial class ScrollEditWin
 	private int _propAnimTok;
 	private bool _deleteArmed;
 	private DispatcherTimer? _deleteArmTimer;
+	private bool _exportClosing;
+
+	private void DismissAfterToastFirstFrame()
+	{
+		CloakAndHideImmediate();
+		Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+		{
+			try { Close(); } catch { }
+		}));
+	}
 
 	public void ApplyEditorTheme(bool dark)
 	{
@@ -750,28 +760,59 @@ public partial class ScrollEditWin
 	private PxRect ActiveExportRect()
 		=> _cropping && _crop.W >= 4 && _crop.H >= 4 ? _crop.Clamp(_shot.W, _shot.H) : new PxRect(0, 0, _shot.W, _shot.H);
 
-	private void UpdateShotExportAnchor()
+	private PxRect GetVisibleExportGlobalRect(PxRect exportPx)
 	{
-		if (_hwnd != IntPtr.Zero && Win32.GetWindowRect(_hwnd, out var rc))
-			_shot.SetGlobalOrigin(rc.Left + (rc.W - _shot.W) / 2, rc.Top + (rc.H - _shot.H) / 2);
+		try
+		{
+			if (PresentationSource.FromVisual(Surface) != null && PresentationSource.FromVisual(CanvasScroll) != null)
+			{
+				double ws = WinScale();
+				Point p0 = Surface.PointToScreen(new Point(exportPx.X / ws, exportPx.Y / ws));
+				Point p1 = Surface.PointToScreen(new Point((exportPx.X + Math.Max(1, exportPx.W)) / ws, (exportPx.Y + Math.Max(1, exportPx.H)) / ws));
+				int ix0 = (int) Math.Round(Math.Min(p0.X, p1.X));
+				int iy0 = (int) Math.Round(Math.Min(p0.Y, p1.Y));
+				int ix1 = (int) Math.Round(Math.Max(p0.X, p1.X));
+				int iy1 = (int) Math.Round(Math.Max(p0.Y, p1.Y));
+
+				var vpRc = ScreenRectOf(CanvasScroll, CanvasScroll.ViewportWidth, CanvasScroll.ViewportHeight);
+				int cl = Math.Max(ix0, vpRc.X);
+				int ct = Math.Max(iy0, vpRc.Y);
+				int cr = Math.Min(ix1, vpRc.X + vpRc.W);
+				int cb = Math.Min(iy1, vpRc.Y + vpRc.H);
+				if (cr - cl >= 16 && cb - ct >= 16)
+					return new PxRect(cl, ct, cr - cl, cb - ct);
+				if (!vpRc.Empty)
+					return vpRc;
+			}
+		}
+		catch { }
+
+		if (_hwnd != IntPtr.Zero && Win32.GetWindowRect(_hwnd, out var wRc) && wRc.W > 16 && wRc.H > 16)
+			return new PxRect(wRc.Left, wRc.Top, wRc.W, wRc.H);
+
+		return default;
+	}
+
+	private void CloakAndHideImmediate()
+	{
+		if (_hwnd != IntPtr.Zero)
+		{
+			int dis = 1;
+			Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_TRANSITIONS_FORCEDISABLED, ref dis, sizeof(int));
+			Win32.SetCloak(_hwnd, true);
+		}
+		Hide();
 	}
 
 	private void PinFromEditorAndClose()
 	{
 		CommitInlineText();
 		var rc = ActiveExportRect();
+		var startRc = GetVisibleExportGlobalRect(rc);
 		var bmp = Exporter.RenderIndependentBitmap(_shot, rc, _items);
 		var meta = _shot.BuildMeta(rc.W, rc.H, rc);
 
-		PxRect startRc = default;
-		if (_hwnd != IntPtr.Zero && Win32.GetWindowRect(_hwnd, out var wRc))
-		{
-			int sw = Math.Clamp((int) Math.Round(rc.W * _zoom), 64, Math.Max(64, wRc.W - 80));
-			int sh = Math.Clamp((int) Math.Round(rc.H * _zoom), 64, Math.Max(64, wRc.H - 120));
-			startRc = new PxRect(wRc.Left + (wRc.W - sw) / 2, wRc.Top + (wRc.H - sh) / 2, sw, sh);
-		}
-
-		Hide();
+		CloakAndHideImmediate();
 		if (App.TryInst != null)
 			Sfx.Play(App.TryInst.Config.SfxDone, App.TryInst.Config.SfxDoneVol);
 		StickerWin.Spawn(bmp, startRc, new Vector(0, -1), fromToast: true, meta: meta);
@@ -786,30 +827,36 @@ public partial class ScrollEditWin
 			Sfx.Play(App.TryInst.Config.SfxDone, App.TryInst.Config.SfxDoneVol);
 	}
 
-	private async Task DoneAndCloseAsync()
+	private Task DoneAndCloseAsync()
 	{
+		if (_exportClosing) return Task.CompletedTask;
+		_exportClosing = true;
+		RootGrid.IsHitTestVisible = false;
+
 		CommitInlineText();
-		UpdateShotExportAnchor();
 		var shot = _shot;
 		var rc = ActiveExportRect();
+		var origin = GetVisibleExportGlobalRect(rc);
 		var items = _items.ToList();
 		var cfg = App.Inst.Config;
-		Hide();
-		await Exporter.DirectOutputAsync(shot, rc, items, cfg);
-		Close();
+		_ = Exporter.DirectOutputAsync(shot, rc, items, cfg, allowFlash: false, toastOriginOverride: origin, onToastFirstFrame: DismissAfterToastFirstFrame);
+		return Task.CompletedTask;
 	}
 
-	private async Task QuickSaveAndCloseAsync()
+	private Task QuickSaveAndCloseAsync()
 	{
+		if (_exportClosing) return Task.CompletedTask;
+		_exportClosing = true;
+		RootGrid.IsHitTestVisible = false;
+
 		CommitInlineText();
-		UpdateShotExportAnchor();
 		var shot = _shot;
 		var rc = ActiveExportRect();
+		var origin = GetVisibleExportGlobalRect(rc);
 		var items = _items.ToList();
 		var cfg = App.Inst.Config;
-		Hide();
-		await Exporter.QuickSaveOutputAsync(shot, rc, items, cfg);
-		Close();
+		_ = Exporter.QuickSaveOutputAsync(shot, rc, items, cfg, allowFlash: false, toastOriginOverride: origin, onToastFirstFrame: DismissAfterToastFirstFrame);
+		return Task.CompletedTask;
 	}
 
 	private async Task OnDeleteClickedAsync()
@@ -896,23 +943,26 @@ public partial class ScrollEditWin
 		}
 	}
 
-	private async Task SaveAsAsync()
+	private Task SaveAsAsync()
 	{
+		if (_exportClosing) return Task.CompletedTask;
 		CommitInlineText();
 
 		var cfg = App.Inst.Config;
 		var expRc = ActiveExportRect();
 		var meta = _shot.BuildMeta(expRc.W, expRc.H, expRc);
 		string? path = AnnotUi.PickSavePath(this, cfg, meta, Locale.Text("另存长图", "Save Scroll Capture As"));
-		if (string.IsNullOrWhiteSpace(path))
-			return;
+		if (string.IsNullOrWhiteSpace(path) || _exportClosing)
+			return Task.CompletedTask;
 
-		UpdateShotExportAnchor();
+		_exportClosing = true;
+		RootGrid.IsHitTestVisible = false;
+
 		var shot = _shot;
 		var rc = ActiveExportRect();
+		var origin = GetVisibleExportGlobalRect(rc);
 		var items = _items.ToList();
-		Hide();
-		await Exporter.SaveAsOutputAsync(shot, rc, items, path, cfg);
-		Close();
+		_ = Exporter.SaveAsOutputAsync(shot, rc, items, path, cfg, allowFlash: false, toastOriginOverride: origin, onToastFirstFrame: DismissAfterToastFirstFrame);
+		return Task.CompletedTask;
 	}
 }

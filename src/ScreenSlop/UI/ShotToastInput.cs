@@ -173,6 +173,7 @@ internal sealed partial class ShotToastWin
 
 	private static void InterruptCardAnimationsInPlace(ToastItem item)
 	{
+		item.FlushFirstFrameHandoff();
 		bool wasFlying = !item.Landed;
 		item.FlyInInterrupted = true;
 		item.Landed = true;
@@ -203,6 +204,11 @@ internal sealed partial class ShotToastWin
 
 		item.Card.BeginAnimation(UIElement.OpacityProperty, null);
 		item.Card.Opacity = 1.0;
+		if (item.RimBgBrush != null)
+		{
+			item.RimBgBrush.BeginAnimation(Brush.OpacityProperty, null);
+			item.RimBgBrush.Opacity = 1.0;
+		}
 		if (item.OuterBorderBrush != null)
 		{
 			item.OuterBorderBrush.BeginAnimation(Brush.OpacityProperty, null);
@@ -773,13 +779,57 @@ internal sealed partial class ShotToastWin
 
 			case ToastAct.BuiltInEditor:
 			{
-				var bmp = await ResolveItemBitmapAsync(item);
 				var globalRc = item.GlobalSrc;
 				string savedPath = item.SavedPath;
 				var saveTask = item.SaveTask;
-				BeginDismissItem(item, fast: true, swipeDirX: dirX, swipeDirY: dirY);
-				if (bmp != null)
-					ScrollEditWin.OpenFromBitmap(bmp, globalRc, savedPath, saveTask);
+				bool hasRim = item.Mode == 1;
+
+				UpdateItemScreenBounds(item);
+				var startRc = new PxRect(item.PxL, item.PxT, Math.Max(16, item.PxR - item.PxL), Math.Max(16, item.PxB - item.PxT));
+				int anchor = item.Anchor;
+
+				void FinishHandoff()
+				{
+					RemoveItemImmediate(item);
+					RestackAnchor(anchor);
+				}
+
+				if (item.RetainedRaw != null && item.RetainedRaw.Handle != IntPtr.Zero && item.RawW > 0 && item.RawH > 0)
+				{
+					var pinned = item.RetainedRaw.AddRef();
+					int rw = item.RawW, rh = item.RawH, rs = item.RawStride;
+					item.Closing = true;
+					item.DwellTimer?.Stop();
+					item.Card.IsHitTestVisible = false;
+					PollCursorHit();
+					try
+					{
+						ScrollEditWin.OpenFromRaw(pinned, rw, rh, rs, globalRc, savedPath, saveTask,
+							launchFromGlobalPx: startRc, fromWhiteRim: hasRim, onFirstFrame: FinishHandoff);
+					}
+					finally
+					{
+						pinned.Dispose();
+					}
+					return;
+				}
+
+				var bmp = await ResolveItemBitmapAsync(item);
+				if (item.Closing) return;
+				if (bmp == null)
+				{
+					FinishHandoff();
+					return;
+				}
+
+				UpdateItemScreenBounds(item);
+				startRc = new PxRect(item.PxL, item.PxT, Math.Max(16, item.PxR - item.PxL), Math.Max(16, item.PxB - item.PxT));
+				item.Closing = true;
+				item.DwellTimer?.Stop();
+				item.Card.IsHitTestVisible = false;
+				PollCursorHit();
+				ScrollEditWin.OpenFromBitmap(bmp, globalRc, savedPath, saveTask,
+					launchFromGlobalPx: startRc, fromWhiteRim: hasRim, onFirstFrame: FinishHandoff);
 				return;
 			}
 

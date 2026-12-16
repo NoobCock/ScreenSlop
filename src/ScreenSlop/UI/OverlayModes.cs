@@ -83,8 +83,9 @@ public partial class OverlayWin
 
 		var mon = _shot.MonAt(Math.Clamp(_sel.X + _sel.W / 2, 0, _shot.W - 1), Math.Clamp(_sel.Y + _sel.H / 2, 0, _shot.H - 1));
 		var fullWinShot = Shot.FromStandaloneBgra(bgra, w, h, globalExtRc.X, globalExtRc.Y, mon.Scale, mon.Handle);
+		var startRc = new PxRect(_shot.Vx + _sel.X, _shot.Vy + _sel.Y, _sel.W, _sel.H);
 		Disengage();
-		ScrollEditWin.Open(fullWinShot, mon.Handle);
+		ScrollEditWin.Open(fullWinShot, mon.Handle, launchFromGlobalPx: startRc);
 	}
 
 	internal void BeginScrollPickMode()
@@ -154,7 +155,7 @@ public partial class OverlayWin
 		if (res is { W: > 0, H: > 0 } ok)
 		{
 			var stitchedShot = Shot.FromStandaloneBgra(ok.Bgra, ok.W, ok.H, globalSel.X, globalSel.Y, monScale, hMon);
-			ScrollEditWin.Open(stitchedShot, hMon);
+			ScrollEditWin.Open(stitchedShot, hMon, launchFromGlobalPx: ok.PreviewGlobalRc);
 		}
 	}
 }

@@ -47,6 +47,8 @@ public partial class ScrollEditWin : Window
 	private double _zoom = 1.0;
 	private readonly ScaleTransform _zoomSc = new(1.0, 1.0);
 	private bool _syncingZoom;
+	private bool _canvasReady;
+	private bool _heroCloaked;
 
 	private bool _cropping;
 	private PxRect _crop;
@@ -89,7 +91,14 @@ public partial class ScrollEditWin : Window
 		return b;
 	}
 
-	public static void Open(Shot shot, IntPtr targetMon = default, string? savedPath = null, Task<string>? saveTask = null)
+	public static void Open(
+		Shot shot,
+		IntPtr targetMon = default,
+		string? savedPath = null,
+		Task<string>? saveTask = null,
+		PxRect launchFromGlobalPx = default,
+		bool fromWhiteRim = false,
+		Action? onFirstFrame = null)
 	{
 		var win = new ScrollEditWin(shot, targetMon)
 		{
@@ -97,11 +106,47 @@ public partial class ScrollEditWin : Window
 			_linkedSaveTask = saveTask
 		};
 		OpenWindows.Add(win);
+
+		if (!launchFromGlobalPx.Empty && (App.TryInst?.Config.AnimUi ?? true) && win.TryStartHeroLaunch(launchFromGlobalPx, fromWhiteRim, targetMon, onFirstFrame))
+			return;
+
+		onFirstFrame?.Invoke();
 		win.Show();
 		win.Activate();
 	}
 
-	public static unsafe void OpenFromBitmap(BitmapSource bmp, PxRect globalRc, string? savedPath = null, Task<string>? saveTask = null)
+	internal static unsafe void OpenFromRaw(
+		RawBuf raw,
+		int w,
+		int h,
+		int stride,
+		PxRect globalRc,
+		string? savedPath = null,
+		Task<string>? saveTask = null,
+		PxRect launchFromGlobalPx = default,
+		bool fromWhiteRim = false,
+		Action? onFirstFrame = null)
+	{
+		w = Math.Max(1, w);
+		h = Math.Max(1, h);
+		var pt = new Win32.POINT { X = globalRc.X + w / 2, Y = globalRc.Y + h / 2 };
+		IntPtr hMon = Win32.MonitorFromPoint(pt, Win32.MONITOR_DEFAULTTONEAREST);
+		double sc = 1.0;
+		if (hMon != IntPtr.Zero && Win32.GetDpiForMonitor(hMon, Win32.MDT_EFFECTIVE_DPI, out uint dx, out _) == 0 && dx > 0)
+			sc = dx / 96.0;
+
+		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon);
+		Open(shot, hMon, savedPath, saveTask, launchFromGlobalPx, fromWhiteRim, onFirstFrame);
+	}
+
+	public static unsafe void OpenFromBitmap(
+		BitmapSource bmp,
+		PxRect globalRc,
+		string? savedPath = null,
+		Task<string>? saveTask = null,
+		PxRect launchFromGlobalPx = default,
+		bool fromWhiteRim = false,
+		Action? onFirstFrame = null)
 	{
 		int w = Math.Max(1, bmp.PixelWidth);
 		int h = Math.Max(1, bmp.PixelHeight);
@@ -119,7 +164,7 @@ public partial class ScrollEditWin : Window
 		using var raw = RawBuf.Rent(h * stride);
 		src.CopyPixels(Int32Rect.Empty, raw.Handle, raw.Length, stride);
 		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon);
-		Open(shot, hMon, savedPath, saveTask);
+		Open(shot, hMon, savedPath, saveTask, launchFromGlobalPx, fromWhiteRim, onFirstFrame);
 	}
 
 	public static void SyncAllCaptureAffinity(bool exclude)
@@ -168,9 +213,9 @@ public partial class ScrollEditWin : Window
 
 		Loaded += (_, _) =>
 		{
-			RefreshCanvasMetrics();
-			InitComfortableZoom();
-			Focus();
+			EnsureInitialCanvasReady();
+			if (!_heroCloaked)
+				Focus();
 		};
 
 		Closed += (_, _) =>
@@ -195,6 +240,125 @@ public partial class ScrollEditWin : Window
 		SyncDwmTitlebar(_isDark);
 		if (App.TryInst != null)
 			Win32.SetExcludeFromCapture(_hwnd, App.TryInst.Config.ExcludeSelf);
+	}
+
+	private void EnsureInitialCanvasReady()
+	{
+		if (_canvasReady) return;
+		_canvasReady = true;
+		RefreshCanvasMetrics();
+		InitComfortableZoom();
+	}
+
+	private static PxRect ScreenRectOf(Visual v, double dipW, double dipH)
+	{
+		Point p0 = v.PointToScreen(new Point(0, 0));
+		Point p1 = v.PointToScreen(new Point(Math.Max(1.0, dipW), Math.Max(1.0, dipH)));
+		int x = (int) Math.Round(Math.Min(p0.X, p1.X));
+		int y = (int) Math.Round(Math.Min(p0.Y, p1.Y));
+		int w = Math.Max(1, (int) Math.Round(Math.Abs(p1.X - p0.X)));
+		int h = Math.Max(1, (int) Math.Round(Math.Abs(p1.Y - p0.Y)));
+		return new PxRect(x, y, w, h);
+	}
+
+	private static BitmapSource? BakeStripBitmap(FrameworkElement el, double ws)
+	{
+		double aw = el.ActualWidth;
+		double ah = el.ActualHeight;
+		if (aw < 4 || ah < 4) return null;
+
+		int pw = Math.Clamp((int) Math.Round(aw * ws), 4, 8192);
+		int ph = Math.Clamp((int) Math.Round(ah * ws), 4, 1024);
+
+		var vb = new VisualBrush(el)
+		{
+			Stretch = Stretch.Fill,
+			AlignmentX = AlignmentX.Left,
+			AlignmentY = AlignmentY.Top,
+			ViewboxUnits = BrushMappingMode.RelativeToBoundingBox,
+			Viewbox = new Rect(0, 0, 1, 1)
+		};
+		var dv = new DrawingVisual();
+		using (var dc = dv.RenderOpen())
+			dc.DrawRectangle(vb, null, new Rect(0, 0, aw, ah));
+
+		var rtb = new RenderTargetBitmap(pw, ph, 96.0 * (pw / aw), 96.0 * (ph / ah), PixelFormats.Pbgra32);
+		rtb.Render(dv);
+		rtb.Freeze();
+		return rtb;
+	}
+
+	private bool TryStartHeroLaunch(PxRect startGlobalPx, bool fromWhiteRim, IntPtr targetMon, Action? onFirstFrame)
+	{
+		try
+		{
+			_hwnd = new WindowInteropHelper(this).EnsureHandle();
+			if (_hwnd == IntPtr.Zero) return false;
+
+			int dis = 1;
+			Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_TRANSITIONS_FORCEDISABLED, ref dis, sizeof(int));
+			Win32.SetCloak(_hwnd, true);
+			_heroCloaked = true;
+
+			Show();
+			UpdateLayout();
+			EnsureInitialCanvasReady();
+			UpdateLayout();
+
+			if (RootGrid.ActualWidth < 32 || RootGrid.ActualHeight < 32 || PresentationSource.FromVisual(RootGrid) == null)
+			{
+				onFirstFrame?.Invoke();
+				RevealAfterHeroLaunch();
+				return true;
+			}
+
+			if (Win32.DwmGetWindowAttribute(_hwnd, Win32.DWMWA_EXTENDED_FRAME_BOUNDS, out Win32.RECT extRc, Marshal.SizeOf<Win32.RECT>()) != 0 || extRc.W < 32)
+				Win32.GetWindowRect(_hwnd, out extRc);
+
+			var winFramePx = new PxRect(extRc.Left, extRc.Top, Math.Max(32, extRc.W), Math.Max(32, extRc.H));
+			var clientPx = ScreenRectOf(RootGrid, RootGrid.ActualWidth, RootGrid.ActualHeight);
+			var viewportPx = ScreenRectOf(CanvasScroll, CanvasScroll.ViewportWidth, CanvasScroll.ViewportHeight);
+			var imagePx = ScreenRectOf(Surface, Surface.Width, Surface.Height);
+
+			double ws = Math.Max(0.5, clientPx.W / Math.Max(1.0, RootGrid.ActualWidth));
+			var topBmp = BakeStripBitmap(TopToolbarBd, ws);
+			var botBmp = BakeStripBitmap(BottomStatusBd, ws);
+			Color bodyBg = (CanvasScroll.Background as SolidColorBrush)?.Color
+				?? (_isDark ? Color.FromRgb(32, 32, 32) : Color.FromRgb(243, 243, 243));
+
+			IntPtr hMon = targetMon != IntPtr.Zero
+				? targetMon
+				: Win32.MonitorFromPoint(new Win32.POINT { X = winFramePx.X + winFramePx.W / 2, Y = winFramePx.Y + winFramePx.H / 2 }, Win32.MONITOR_DEFAULTTONEAREST);
+
+			var metrics = new EditorLaunchAnim.TargetMetrics(
+				hMon, winFramePx, clientPx, viewportPx, imagePx,
+				topBmp, TopToolbarBd.ActualHeight,
+				botBmp, BottomStatusBd.ActualHeight,
+				bodyBg, _shot.Bmp, _isDark, Title, Icon);
+
+			EditorLaunchAnim.Play(startGlobalPx, fromWhiteRim, this, in metrics, onFirstFrame, RevealAfterHeroLaunch);
+			return true;
+		}
+		catch
+		{
+			onFirstFrame?.Invoke();
+			RevealAfterHeroLaunch();
+			return true;
+		}
+	}
+
+	private void RevealAfterHeroLaunch()
+	{
+		if (!_heroCloaked) return;
+		_heroCloaked = false;
+		if (_hwnd != IntPtr.Zero && IsLoaded)
+		{
+			Win32.SetCloak(_hwnd, false);
+			Activate();
+			Focus();
+			int en = 0;
+			Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_TRANSITIONS_FORCEDISABLED, ref en, sizeof(int));
+		}
 	}
 
 	private void SyncDwmTitlebar(bool dark)

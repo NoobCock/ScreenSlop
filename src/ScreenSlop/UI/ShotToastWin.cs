@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
+using System.Windows.Media.Imaging;
 using System.Windows.Shapes;
 using System.Windows.Threading;
 
@@ -134,24 +135,34 @@ internal sealed partial class ShotToastWin
 
 	internal static ToastItem? ShowToastFromRaw(
 		int mode, RawBuf raw, int srcW, int srcH, int srcStride,
-		PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta = null)
+		PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta = null,
+		bool allowFlash = true, Action? onFirstFrame = null)
 	{
-		if (mode is not (1 or 2) || globalRc.Empty) return null;
+		if (mode is not (1 or 2) || globalRc.Empty)
+		{
+			onFirstFrame?.Invoke();
+			return null;
+		}
 
 		var disp = Application.Current?.Dispatcher;
-		if (disp == null) return null;
+		if (disp == null)
+		{
+			onFirstFrame?.Invoke();
+			return null;
+		}
 
 		if (disp.CheckAccess())
-			return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta);
+			return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta, allowFlash, onFirstFrame);
 
 		ToastItem? created = null;
-		disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta));
+		disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta, allowFlash, onFirstFrame));
 		return created;
 	}
 
 	private static ToastItem? ShowRawCore(
 		int mode, RawBuf raw, int srcW, int srcH, int srcStride,
-		PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta)
+		PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta,
+		bool allowFlash, Action? onFirstFrame)
 	{
 		var pt = new Win32.POINT
 		{
@@ -161,7 +172,10 @@ internal sealed partial class ShotToastWin
 		IntPtr hMon = Win32.MonitorFromPoint(pt, Win32.MONITOR_DEFAULTTONEAREST);
 		var mi = new Win32.MONITORINFO { cbSize = Marshal.SizeOf<Win32.MONITORINFO>() };
 		if (!Win32.GetMonitorInfo(hMon, ref mi))
+		{
+			onFirstFrame?.Invoke();
 			return null;
+		}
 
 		if (!Hosts.TryGetValue(hMon, out var host))
 		{
@@ -169,7 +183,7 @@ internal sealed partial class ShotToastWin
 			Hosts[hMon] = host;
 		}
 		host.EnsureHwnd();
-		var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, mi);
+		var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, mi, allowFlash, onFirstFrame);
 		if (created != null) created.Meta = meta;
 		return created;
 	}

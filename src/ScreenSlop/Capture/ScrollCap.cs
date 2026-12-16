@@ -29,7 +29,7 @@ internal static class ScrollCap
 	private static Win32.LowLevelProc? _mouseProcDel;
 	private static Win32.LowLevelProc? _keyProcDel;
 
-	internal readonly record struct Result(byte[] Bgra, int W, int H);
+	internal readonly record struct Result(byte[] Bgra, int W, int H, PxRect PreviewGlobalRc);
 
 	public static async Task<Result?> RunAsync(PxRect globalRc, int wheelX, int wheelY)
 	{
@@ -145,7 +145,8 @@ internal static class ScrollCap
 		if (stitchedH < capRows)
 			Array.Resize(ref stitched, stitchedH * stride);
 
-		return new Result(stitched, w, stitchedH);
+		PxRect previewRc = hud.GetThumbScreenRect();
+		return new Result(stitched, w, stitchedH, previewRc);
 	}
 
 	private static async Task DelayOrStop(int ms)
@@ -465,6 +466,26 @@ internal static class ScrollCap
 
 		private IntPtr SubWndProc(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam)
 			=> Win32.KeepLayeredWndProc(_origProc, hwnd, msg, wParam, lParam);
+
+		public PxRect GetThumbScreenRect()
+		{
+			try
+			{
+				_thumbCard.UpdateLayout();
+				if (PresentationSource.FromVisual(_thumbImg) != null && _thumbImg.ActualWidth >= 4 && _thumbImg.ActualHeight >= 4)
+				{
+					Point p0 = _thumbImg.PointToScreen(new Point(0, 0));
+					Point p1 = _thumbImg.PointToScreen(new Point(_thumbImg.ActualWidth, _thumbImg.ActualHeight));
+					return new PxRect(
+						(int) Math.Round(Math.Min(p0.X, p1.X)),
+						(int) Math.Round(Math.Min(p0.Y, p1.Y)),
+						Math.Max(16, (int) Math.Round(Math.Abs(p1.X - p0.X))),
+						Math.Max(16, (int) Math.Round(Math.Abs(p1.Y - p0.Y))));
+				}
+			}
+			catch { }
+			return _globalRc;
+		}
 
 		public void Dispose()
 		{

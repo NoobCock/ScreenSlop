@@ -61,7 +61,7 @@ internal sealed class BrightenEffect : ShaderEffect
 
 internal sealed partial class ShotToastWin
 {
-	private void StartIosAnim(ToastItem item, Win32.MONITORINFO mi, double ws, bool wasEmpty)
+	private void StartIosAnim(ToastItem item, Win32.MONITORINFO mi, double ws, bool wasEmpty, Action? onFirstFrame = null)
 	{
 		double monW = Math.Max(16, mi.rcMonitor.W / ws);
 		double monH = Math.Max(16, mi.rcMonitor.H / ws);
@@ -83,41 +83,72 @@ internal sealed partial class ShotToastWin
 		item.AnimTr.X = startCx - endCx;
 		item.AnimTr.Y = startCy - endCy;
 
-		if (wasEmpty)
+		if (wasEmpty || onFirstFrame != null)
 		{
 			_root.UpdateLayout();
 			Win32.SetCloak(_hwnd, false);
 		}
 
-		var flyDelay = TimeSpan.FromMilliseconds(16);
-		var flyDur = TimeSpan.FromMilliseconds(600);
-		var emphDecel = Md3DecelEase.Shared;
+		var flyDelay = (item.UseFlash || onFirstFrame != null) ? TimeSpan.FromMilliseconds(16) : (TimeSpan?) null;
+		var flyDur = TimeSpan.FromMilliseconds(440);
+		var stdDecel = Md3StdDecelEase.Shared;
+
+		item.PendingFirstFrameHandoff = onFirstFrame;
 
 		item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty,
-			new DoubleAnimation(startSx, 1.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel });
+			new DoubleAnimation(startSx, 1.0, flyDur) { BeginTime = flyDelay, EasingFunction = stdDecel });
 		item.AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty,
-			new DoubleAnimation(startSy, 1.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel });
+			new DoubleAnimation(startSy, 1.0, flyDur) { BeginTime = flyDelay, EasingFunction = stdDecel });
 		item.AnimTr.BeginAnimation(TranslateTransform.XProperty,
-			new DoubleAnimation(startCx - endCx, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel });
-		var flyY = new DoubleAnimation(startCy - endCy, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = emphDecel };
+			new DoubleAnimation(startCx - endCx, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = stdDecel });
+		var flyY = new DoubleAnimation(startCy - endCy, 0.0, flyDur) { BeginTime = flyDelay, EasingFunction = stdDecel };
 		flyY.Completed += (_, _) =>
 		{
+			item.FlushFirstFrameHandoff();
 			if (item.Closing || item.FlyInInterrupted) return;
-			// Drop 1.0x BitmapCache at landing so final resting thumbnail sits directly on live 1:1 device pixels
 			item.Card.CacheMode = null;
-			OnItemLanded(item, 2900, promoteHighQualityNow: false);
+			OnItemLanded(item, 2900, promoteHighQualityNow: !item.UseFlash);
 		};
 		item.AnimTr.BeginAnimation(TranslateTransform.YProperty, flyY);
 
-		item.OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty,
-			new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(420))
-			{
-				BeginTime = TimeSpan.FromMilliseconds(120),
-				EasingFunction = emphDecel
-			});
+		if (item.UseFlash)
+		{
+			item.OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty,
+				new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(360))
+				{
+					BeginTime = TimeSpan.FromMilliseconds(90),
+					EasingFunction = stdDecel
+				});
 
-		// Synchronized continuous deceleration of additive flash brighten + Gaussian blur (no flat-hold kink)
-		StartExposureAndFocus(item, TimeSpan.FromMilliseconds(65), TimeSpan.FromMilliseconds(780));
+			StartExposureAndFocus(item, TimeSpan.FromMilliseconds(50), TimeSpan.FromMilliseconds(640));
+		}
+		else
+		{
+			var rimAnim = new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(240))
+			{
+				BeginTime = TimeSpan.FromMilliseconds(25),
+				EasingFunction = stdDecel
+			};
+			item.RimBgBrush?.BeginAnimation(Brush.OpacityProperty, rimAnim);
+			item.OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty, rimAnim);
+		}
+
+		if (onFirstFrame != null)
+		{
+			int warmup = 0;
+			void OnFirstRender(object? s, EventArgs e)
+			{
+				if (item.PendingFirstFrameHandoff == null)
+				{
+					CompositionTarget.Rendering -= OnFirstRender;
+					return;
+				}
+				if (++warmup < 2) return;
+				CompositionTarget.Rendering -= OnFirstRender;
+				item.FlushFirstFrameHandoff();
+			}
+			CompositionTarget.Rendering += OnFirstRender;
+		}
 	}
 
 	private static void StartExposureAndFocus(ToastItem item, TimeSpan lead, TimeSpan duration)
@@ -213,7 +244,7 @@ internal sealed partial class ShotToastWin
 		PromoteHighQualityScaling(item);
 	}
 
-	private void StartPhotoAnim(ToastItem item, double u, bool wasEmpty)
+	private void StartPhotoAnim(ToastItem item, double u, bool wasEmpty, Action? onFirstFrame = null)
 	{
 		bool fromTop = item.Anchor is 2 or 3 or 5;
 		double startY = (fromTop ? -22.0 : 22.0) * u;
@@ -229,8 +260,10 @@ internal sealed partial class ShotToastWin
 			Win32.SetCloak(_hwnd, false);
 		}
 
-		var dur = TimeSpan.FromMilliseconds(320);
-		var ease = Md3DecelEase.Shared;
+		onFirstFrame?.Invoke();
+
+		var dur = TimeSpan.FromMilliseconds(300);
+		var ease = Md3StdDecelEase.Shared;
 
 		item.Card.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.0, 1.0, TimeSpan.FromMilliseconds(210)) { EasingFunction = ease });
 		item.AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, new DoubleAnimation(0.93, 1.0, dur) { EasingFunction = ease });

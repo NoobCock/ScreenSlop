@@ -23,6 +23,7 @@ internal static class Win32
 
 	public const int DWMWA_NCRENDERING_POLICY = 2;
 	public const int DWMNCRP_DISABLED = 1;
+	public const int DWMWA_TRANSITIONS_FORCEDISABLED = 3;
 	public const int DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 	public const int DWMWA_CLOAK = 13;
 	public const int DWMWA_CLOAKED = 14;

@@ -138,9 +138,15 @@ public static class Exporter
 		return true;
 	}
 
-	public static async Task SaveAsOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, string path, AppConfig cfg)
+	public static async Task SaveAsOutputAsync(
+		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, string path, AppConfig cfg,
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
 	{
-		if (rc.Empty) return;
+		if (rc.Empty)
+		{
+			onToastFirstFrame?.Invoke();
+			return;
+		}
 
 		var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
 		int quality = cfg.ImgQuality;
@@ -151,13 +157,20 @@ public static class Exporter
 		ToastItem? toast = null;
 		if (cfg.ShotAnim is 1 or 2)
 		{
-			var globalRc = new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H);
+			var globalRc = toastOriginOverride.Empty
+				? new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H)
+				: toastOriginOverride;
 			var meta = shot.BuildMeta(w, h, rc);
 			toast = ShotToastWin.ShowToastFromRaw(
 				cfg.ShotAnim, raw, w, h, stride, globalRc,
-				keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta);
+				keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta,
+				allowFlash: allowFlash, onFirstFrame: onToastFirstFrame);
 			if (toast != null && ext is ".png" or ".bmp")
 				toast.DropRawAfterSave = true;
+		}
+		else
+		{
+			onToastFirstFrame?.Invoke();
 		}
 
 		var saveTask = EnqueueTrackedJob(async () =>
@@ -186,20 +199,35 @@ public static class Exporter
 		await saveTask;
 	}
 
-	public static Task QuickSaveOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg)
-		=> RunRegionOutputAsync(shot, rc, items, cfg, doCopy: cfg.AutoCopy, doSave: true, notifyClipWhenUnsaved: false);
+	public static Task QuickSaveOutputAsync(
+		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg,
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
+		=> RunRegionOutputAsync(shot, rc, items, cfg, doCopy: cfg.AutoCopy, doSave: true, notifyClipWhenUnsaved: false,
+			allowFlash: allowFlash, toastOriginOverride: toastOriginOverride, onToastFirstFrame: onToastFirstFrame);
 
-	public static Task DirectOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg)
-		=> RunRegionOutputAsync(shot, rc, items, cfg, doCopy: cfg.AutoCopy || !cfg.AutoSave, doSave: cfg.AutoSave, notifyClipWhenUnsaved: true);
+	public static Task DirectOutputAsync(
+		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg,
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
+		=> RunRegionOutputAsync(shot, rc, items, cfg, doCopy: cfg.AutoCopy || !cfg.AutoSave, doSave: cfg.AutoSave, notifyClipWhenUnsaved: true,
+			allowFlash: allowFlash, toastOriginOverride: toastOriginOverride, onToastFirstFrame: onToastFirstFrame);
 
-	private static Task RunRegionOutputAsync(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg, bool doCopy, bool doSave, bool notifyClipWhenUnsaved)
+	private static Task RunRegionOutputAsync(
+		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg,
+		bool doCopy, bool doSave, bool notifyClipWhenUnsaved,
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
 	{
-		if (rc.Empty) return Task.CompletedTask;
+		if (rc.Empty)
+		{
+			onToastFirstFrame?.Invoke();
+			return Task.CompletedTask;
+		}
 
 		var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
-		var globalRc = new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H);
+		var globalRc = toastOriginOverride.Empty
+			? new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H)
+			: toastOriginOverride;
 		var meta = shot.BuildMeta(w, h, rc);
-		return DispatchRawOutput(raw, w, h, stride, globalRc, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved);
+		return DispatchRawOutput(raw, w, h, stride, globalRc, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved, allowFlash, onToastFirstFrame);
 	}
 
 	internal static Task DispatchFastGrabOutput(Shot.DirectGrab grab, AppConfig cfg)
@@ -212,7 +240,8 @@ public static class Exporter
 	private static Task DispatchRawOutput(
 		RawBuf raw, int w, int h, int stride,
 		PxRect globalRc, NameFmt.CaptureMeta meta,
-		AppConfig cfg, bool doCopy, bool doSave, bool notifyClipWhenUnsaved)
+		AppConfig cfg, bool doCopy, bool doSave, bool notifyClipWhenUnsaved,
+		bool allowFlash = true, Action? onToastFirstFrame = null)
 	{
 		string ext = cfg.DefaultExt;
 		int quality = cfg.ImgQuality;
@@ -227,9 +256,14 @@ public static class Exporter
 		{
 			toast = ShotToastWin.ShowToastFromRaw(
 				cfg.ShotAnim, raw, w, h, stride, globalRc,
-				keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta);
+				keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta,
+				allowFlash: allowFlash, onFirstFrame: onToastFirstFrame);
 			if (toast != null && doSave && ext is ".png" or ".bmp")
 				toast.DropRawAfterSave = true;
+		}
+		else
+		{
+			onToastFirstFrame?.Invoke();
 		}
 
 		var job = EnqueueTrackedJob(async () =>

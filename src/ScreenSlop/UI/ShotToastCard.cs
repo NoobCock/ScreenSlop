@@ -33,7 +33,8 @@ internal sealed partial class ShotToastWin
 
 	private unsafe ToastItem SpawnItemFromRaw(
 		int mode, RawBuf raw, int srcW, int srcH, int srcStride,
-		PxRect globalSrc, bool keepFullBmp, Win32.MONITORINFO mi)
+		PxRect globalSrc, bool keepFullBmp, Win32.MONITORINFO mi,
+		bool allowFlash = true, Action? onFirstFrame = null)
 	{
 		double monScale = 1.0;
 		if (Win32.GetDpiForMonitor(_hMon, Win32.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX > 0)
@@ -79,9 +80,10 @@ internal sealed partial class ShotToastWin
 			fitPxW = Math.Max(1, (int) Math.Round(maxInnerLongPx * (safeSrcW / (double) safeSrcH)));
 		}
 
+		bool iosFlash = mode == 1 && allowFlash;
 		int innerPxW = Math.Max(minFloorPx, fitPxW);
 		int innerPxH = Math.Max(minFloorPx, fitPxH);
-		int padPx = mode == 1 ? Math.Max(22, (int) Math.Ceiling(40.0 * safeScale)) : 0;
+		int padPx = iosFlash ? Math.Max(22, (int) Math.Ceiling(40.0 * safeScale)) : 0;
 
 		double imgW = innerPxW / safeScale;
 		double imgH = innerPxH / safeScale;
@@ -92,9 +94,11 @@ internal sealed partial class ShotToastWin
 		BitmapSource? immediateGpuBmp = null;
 		if (mode == 2)
 			immediateGpuBmp = BuildThumb(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH, padPx: 0);
+		else if (!iosFlash)
+			immediateGpuBmp = BuildFastPreviewThumb(raw.Ptr, srcW, srcH, srcStride, innerPxW, innerPxH, fitPxW, fitPxH);
 
-		var cardElem = BuildCardVisual(mode, immediateGpuBmp, imgW, imgH, iosPad, borderDip, rimPadDip,
-			out var targetA, out var targetB, out var imgVis, out var brightenHost, out var brightenFx, out var borderBr);
+		var cardElem = BuildCardVisual(mode, iosFlash, immediateGpuBmp, imgW, imgH, iosPad, borderDip, rimPadDip,
+			out var targetA, out var targetB, out var imgVis, out var brightenHost, out var brightenFx, out var rimBgBr, out var borderBr);
 
 		double cardW = mode == 1 ? imgW + frameDip : imgW;
 		double cardH = mode == 1 ? imgH + frameDip : imgH;
@@ -128,6 +132,8 @@ internal sealed partial class ShotToastWin
 			InnerPxW = innerPxW,
 			InnerPxH = innerPxH,
 			PadPx = padPx,
+			UseFlash = iosFlash,
+			RimBgBrush = rimBgBr,
 			OuterBorderBrush = borderBr,
 			CardW = cardW,
 			CardH = cardH,
@@ -195,9 +201,9 @@ internal sealed partial class ShotToastWin
 		RestackAnchor(anchor);
 
 		if (mode == 1)
-			StartIosAnim(item, mi, ws, wasEmpty);
+			StartIosAnim(item, mi, ws, wasEmpty, onFirstFrame);
 		else
-			StartPhotoAnim(item, u, wasEmpty);
+			StartPhotoAnim(item, u, wasEmpty, onFirstFrame);
 
 		UpdateItemScreenBounds(item);
 		EnsureHitTimerRunning();
@@ -233,29 +239,34 @@ internal sealed partial class ShotToastWin
 	}
 
 	private static FrameworkElement BuildCardVisual(
-		int mode, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad,
+		int mode, bool iosFlash, BitmapSource? gpuBmp, double imgW, double imgH, double iosPad,
 		double borderDip, double rimPadDip,
 		out DependencyObject? targetA, out DependencyObject? targetB,
-		out Image? imgVis, out UIElement? brightenHost, out BrightenEffect? brightenFx, out SolidColorBrush? borderBr)
+		out Image? imgVis, out UIElement? brightenHost, out BrightenEffect? brightenFx,
+		out SolidColorBrush? rimBgBr, out SolidColorBrush? borderBr)
 	{
 		imgVis = null;
 		brightenHost = null;
 		brightenFx = null;
+		rimBgBr = null;
 		borderBr = null;
 
 		if (mode == 1)
 		{
 			var img = new Image
 			{
+				Source = gpuBmp,
 				Width = imgW + iosPad * 2.0,
 				Height = imgH + iosPad * 2.0,
 				Stretch = Stretch.Fill,
-				Effect = new BlurEffect
-				{
-					Radius = Math.Clamp(Math.Min(imgW, imgH) * 0.25, 18.0, 36.0),
-					KernelType = KernelType.Gaussian,
-					RenderingBias = RenderingBias.Performance
-				},
+				Effect = iosFlash
+					? new BlurEffect
+					{
+						Radius = Math.Clamp(Math.Min(imgW, imgH) * 0.25, 18.0, 36.0),
+						KernelType = KernelType.Gaussian,
+						RenderingBias = RenderingBias.Performance
+					}
+					: null,
 				SnapsToDevicePixels = false
 			};
 			Canvas.SetLeft(img, -iosPad);
@@ -266,30 +277,32 @@ internal sealed partial class ShotToastWin
 			double innerRad = Math.Clamp(shortInner * 0.28, 2.0, 6.0);
 			double outerRad = Math.Min(10.0, innerRad + borderDip + rimPadDip);
 
-			var fx = new BrightenEffect { Amount = 1.0 };
+			var fx = iosFlash ? new BrightenEffect { Amount = 1.0 } : null;
 			var innerHost = new Canvas
 			{
 				Width = imgW,
 				Height = imgH,
-				Background = Brushes.White,
+				Background = iosFlash ? Brushes.White : Brushes.Transparent,
 				Clip = new RectangleGeometry(new Rect(0, 0, imgW, imgH), innerRad, innerRad),
 				Effect = fx,
 				SnapsToDevicePixels = false
 			};
 			innerHost.Children.Add(img);
 
+			var rimBg = new SolidColorBrush(Color.FromRgb(252, 252, 254)) { Opacity = iosFlash ? 1.0 : 0.0 };
 			var bdrBrush = new SolidColorBrush(Color.FromArgb(98, 0, 0, 0)) { Opacity = 0.0 };
 
 			targetA = img;
 			targetB = null;
 			imgVis = img;
-			brightenHost = innerHost;
+			brightenHost = iosFlash ? innerHost : null;
 			brightenFx = fx;
+			rimBgBr = rimBg;
 			borderBr = bdrBrush;
 
 			return new Border
 			{
-				Background = new SolidColorBrush(Color.FromRgb(252, 252, 254)),
+				Background = rimBg,
 				BorderBrush = bdrBrush,
 				BorderThickness = new Thickness(borderDip),
 				CornerRadius = new CornerRadius(outerRad),
@@ -383,6 +396,74 @@ internal sealed partial class ShotToastWin
 		}
 
 		return spans;
+	}
+
+	private static unsafe BitmapSource BuildFastPreviewThumb(
+		byte* sp, int srcW, int srcH, int srcStride, int innerW, int innerH, int fitW, int fitH)
+	{
+		srcW = Math.Max(1, srcW);
+		srcH = Math.Max(1, srcH);
+		fitW = Math.Clamp(fitW, 1, innerW);
+		fitH = Math.Clamp(fitH, 1, innerH);
+
+		int outStride = innerW * 4;
+		int outLen = innerH * outStride;
+		byte[] dst = ArrayPool<byte>.Shared.Rent(outLen);
+		try
+		{
+			fixed (byte* pDst = dst)
+			{
+				byte* dp = pDst;
+				if (fitW < innerW || fitH < innerH)
+				{
+					uint* all = (uint*) dp;
+					int total = innerW * innerH;
+					for (int i = 0; i < total; i++)
+						all[i] = 0xFF1E2026u;
+				}
+
+				int offX = (innerW - fitW) >> 1;
+				int offY = (innerH - fitH) >> 1;
+				long stepX = ((long) srcW << 16) / fitW;
+				long stepY = ((long) srcH << 16) / fitH;
+				int halfX = (int) Math.Max(1, stepX >> 17);
+				int halfY = (int) Math.Max(1, stepY >> 17);
+
+				for (int y = 0; y < fitH; y++)
+				{
+					int sy0 = Math.Clamp((int) (((y * stepY) + (stepY >> 2)) >> 16), 0, srcH - 1);
+					int sy1 = Math.Clamp(sy0 + halfY, 0, srcH - 1);
+					byte* r0 = sp + (long) sy0 * srcStride;
+					byte* r1 = sp + (long) sy1 * srcStride;
+					uint* dRow = (uint*) (dp + (long) (y + offY) * outStride) + offX;
+
+					long fx = stepX >> 2;
+					for (int x = 0; x < fitW; x++)
+					{
+						int sx0 = (int) (fx >> 16);
+						if (sx0 >= srcW) sx0 = srcW - 1;
+						int sx1 = sx0 + halfX;
+						if (sx1 >= srcW) sx1 = srcW - 1;
+
+						int o0 = sx0 << 2;
+						int o1 = sx1 << 2;
+						uint b = (uint) ((r0[o0] + r0[o1] + r1[o0] + r1[o1] + 2) >> 2);
+						uint g = (uint) ((r0[o0 + 1] + r0[o1 + 1] + r1[o0 + 1] + r1[o1 + 1] + 2) >> 2);
+						uint r = (uint) ((r0[o0 + 2] + r0[o1 + 2] + r1[o0 + 2] + r1[o1 + 2] + 2) >> 2);
+						dRow[x] = 0xFF000000u | (r << 16) | (g << 8) | b;
+						fx += stepX;
+					}
+				}
+
+				var wb = BitmapSource.Create(innerW, innerH, 96, 96, PixelFormats.Pbgra32, null, (IntPtr) dp, outLen, outStride);
+				wb.Freeze();
+				return wb;
+			}
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(dst);
+		}
 	}
 
 	private static unsafe BitmapSource BuildThumb(

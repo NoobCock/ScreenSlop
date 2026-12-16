@@ -41,8 +41,11 @@ internal sealed class ToastItem
 	internal BrightenEffect? BrightenFx;
 	internal BitmapSource? GpuThumb;
 	internal int InnerPxW, InnerPxH, PadPx;
+	internal bool UseFlash = true;
+	internal SolidColorBrush? RimBgBrush;
 	internal SolidColorBrush? OuterBorderBrush;
 	internal Clock? FocusClock;
+	internal Action? PendingFirstFrameHandoff;
 
 	internal readonly ScaleTransform AnimSc = new(1, 1);
 	internal readonly ScaleTransform DeckSc = new(1, 1);
@@ -127,8 +130,16 @@ internal sealed class ToastItem
 		return created;
 	}
 
+	internal void FlushFirstFrameHandoff()
+	{
+		var cb = PendingFirstFrameHandoff;
+		PendingFirstFrameHandoff = null;
+		cb?.Invoke();
+	}
+
 	internal void ReleaseVisualRefs()
 	{
+		FlushFirstFrameHandoff();
 		Card.BeginAnimation(UIElement.OpacityProperty, null);
 		AnimSc.BeginAnimation(ScaleTransform.ScaleXProperty, null);
 		AnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
@@ -141,6 +152,7 @@ internal sealed class ToastItem
 		PullRot.BeginAnimation(RotateTransform.AngleProperty, null);
 		DeckTr.BeginAnimation(TranslateTransform.XProperty, null);
 		DeckTr.BeginAnimation(TranslateTransform.YProperty, null);
+		RimBgBrush?.BeginAnimation(Brush.OpacityProperty, null);
 		OuterBorderBrush?.BeginAnimation(Brush.OpacityProperty, null);
 		FocusClock?.Controller?.Remove();
 		FocusClock = null;

@@ -51,6 +51,13 @@ public sealed class Md3EmphasizedEase : EasingFunctionBase
 		return EvalBezier(t, 0.05, 0.7, 0.1, 1.0);
 	}
 
+	public static double EvalStdDecel(double t)
+	{
+		if (t <= 0.0) return 0.0;
+		if (t >= 1.0) return 1.0;
+		return EvalBezier(t, 0.0, 0.0, 0.2, 1.0);
+	}
+
 	public static double EvalBezier(double x, double x1, double y1, double x2, double y2)
 	{
 		if (x <= 0.0) return 0.0;
@@ -136,6 +143,27 @@ public sealed class Md3DecelEase : EasingFunctionBase
 	protected override Freezable CreateInstanceCore() => new Md3DecelEase();
 
 	protected override double EaseInCore(double t) => Md3EmphasizedEase.EvalDecel(t);
+}
+
+public sealed class Md3StdDecelEase : EasingFunctionBase
+{
+	public static readonly Md3StdDecelEase Shared = CreateFrozen();
+
+	public Md3StdDecelEase()
+	{
+		EasingMode = EasingMode.EaseIn;
+	}
+
+	private static Md3StdDecelEase CreateFrozen()
+	{
+		var e = new Md3StdDecelEase();
+		e.Freeze();
+		return e;
+	}
+
+	protected override Freezable CreateInstanceCore() => new Md3StdDecelEase();
+
+	protected override double EaseInCore(double t) => Md3EmphasizedEase.EvalStdDecel(t);
 }
 
 internal static class Subpx
