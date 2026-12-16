@@ -214,7 +214,6 @@ public sealed class AppConfig
 				{
 					bool dirty = c.ClampPreviewSizes(out _);
 					c.StickerBorderSize = Math.Clamp(c.StickerBorderSize, 0, 16);
-					c.JellyStrength = Math.Clamp(c.JellyStrength, 0, 200);
 					c.SfxShutterVol = Math.Clamp(c.SfxShutterVol, 0, 100);
 					c.SfxDoneVol = Math.Clamp(c.SfxDoneVol, 0, 100);
 					if (dirty)

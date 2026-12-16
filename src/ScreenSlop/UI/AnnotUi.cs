@@ -110,8 +110,9 @@ internal static class AnnotUi
 		void SetUi(int v)
 		{
 			syncing = true;
-			if (Math.Abs(sld.Value - v) > 0.001)
-				sld.Value = Math.Clamp(v, sld.Minimum, sld.Maximum);
+			double clampedSld = Math.Clamp(v, sld.Minimum, sld.Maximum);
+			if (Math.Abs(sld.Value - clampedSld) > 0.001)
+				sld.Value = clampedSld;
 			box.Text = v.ToString(CultureInfo.InvariantCulture);
 			syncing = false;
 		}
@@ -155,16 +156,42 @@ internal static class AnnotUi
 			box.SelectAll();
 		};
 
-		box.PreviewTextInput += (_, e) => e.Handled = string.IsNullOrEmpty(e.Text) || !e.Text.All(char.IsDigit);
+		bool allowNeg = minVal < 0;
+		static bool IsSignedIntText(string text, bool allowSign)
+		{
+			if (string.IsNullOrEmpty(text)) return false;
+			int start = (allowSign && text[0] == '-') ? 1 : 0;
+			if (start >= text.Length) return allowSign && text.Length == 1;
+			for (int i = start; i < text.Length; i++)
+				if (!char.IsDigit(text[i])) return false;
+			return true;
+		}
+
+		box.PreviewTextInput += (_, e) =>
+		{
+			if (string.IsNullOrEmpty(e.Text)) { e.Handled = true; return; }
+			string cur = box.Text ?? "";
+			int selStart = Math.Clamp(box.SelectionStart, 0, cur.Length);
+			int selLen = Math.Clamp(box.SelectionLength, 0, cur.Length - selStart);
+			string next = cur.Remove(selStart, selLen).Insert(selStart, e.Text);
+			e.Handled = !IsSignedIntText(next, allowNeg);
+		};
 
 		DataObject.AddPastingHandler(box, (_, e) =>
 		{
 			if (!e.DataObject.GetDataPresent(DataFormats.UnicodeText) ||
-				e.DataObject.GetData(DataFormats.UnicodeText) is not string s ||
-				string.IsNullOrWhiteSpace(s) || !s.Trim().All(char.IsDigit))
+				e.DataObject.GetData(DataFormats.UnicodeText) is not string s)
 			{
 				e.CancelCommand();
+				return;
 			}
+			string trimmed = s.Trim();
+			string cur = box.Text ?? "";
+			int selStart = Math.Clamp(box.SelectionStart, 0, cur.Length);
+			int selLen = Math.Clamp(box.SelectionLength, 0, cur.Length - selStart);
+			string next = cur.Remove(selStart, selLen).Insert(selStart, trimmed);
+			if (string.IsNullOrEmpty(trimmed) || !IsSignedIntText(next, allowNeg))
+				e.CancelCommand();
 		});
 
 		if (liveText)

@@ -337,7 +337,7 @@ public partial class GeneralPage : SettingsPage
 			App.Inst.ApplyShotAnimExclusion();
 		});
 
-		AnnotUi.WireSnapPair(SldJelly, TxtJelly, [0, 50, 100, 150, 200], 4.0, 0, 200,
+		AnnotUi.WireSnapPair(SldJelly, TxtJelly, [0, 50, 100, 150, 200], 4.0, int.MinValue, int.MaxValue,
 			() => App.Inst.Config.JellyStrength, v => SaveUi(c => c.JellyStrength = v), liveText: false);
 	}
 

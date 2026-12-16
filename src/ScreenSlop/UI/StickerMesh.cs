@@ -3,8 +3,11 @@ using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
 using System.Windows.Media.Media3D;
+
+using ScreenSlop.Capture;
 
 namespace ScreenSlop.UI;
 
@@ -35,14 +38,17 @@ internal sealed class StickerMesh
 	private Vector _leadVel;
 	private Point _prevLeadOffset;
 	private double _pullScale = 1.0;
-	private readonly double _jelly = Math.Clamp(App.Inst.Config.JellyStrength / 100.0, 0.0, 2.0);
+	private readonly double _jelly = App.Inst.Config.JellyStrength / 100.0;
 
 	// 0 = dragging, 1 = settling to sticker, 2 = reverting to toast, 3 = waiting for sticker HWND D3D9 present
+	private const double ControlsRevealSec = 0.65;
 	private int _phase;
 	private int _handoffFrames;
 	private long _lastTicks;
 	private double _phaseElapsed;
 	private bool _active;
+	private bool _controlsRevealed;
+	private Clock? _keepAliveClock;
 
 	private StickerWin? _cloakedSticker;
 	private Action? _onReverted;
@@ -187,6 +193,14 @@ internal sealed class StickerMesh
 		return rtb;
 	}
 
+	private void EnsureKeepAliveClock()
+	{
+		_keepAliveClock ??= new ParallelTimeline(TimeSpan.Zero, TimeSpan.FromSeconds(1))
+		{
+			RepeatBehavior = RepeatBehavior.Forever
+		}.CreateClock();
+	}
+
 	public void StartDrag()
 	{
 		if (_active) return;
@@ -195,6 +209,7 @@ internal sealed class StickerMesh
 		_hostCanvas.Children.Add(_vp);
 		_lastTicks = Stopwatch.GetTimestamp();
 		_active = true;
+		EnsureKeepAliveClock();
 		CompositionTarget.Rendering += OnFrame;
 	}
 
@@ -206,6 +221,84 @@ internal sealed class StickerMesh
 		_pullScale = 1.0 + 0.14 * Math.Clamp((dist - threshDip * 0.35) / Math.Max(16.0, threshDip * 2.2), 0.0, 1.0);
 	}
 
+	public Point ScreenPxToCanvasDip(int screenX, int screenY)
+		=> _hostCanvas.PointFromScreen(new Point(screenX, screenY));
+
+	public Rect ScreenRectToCanvasDip(PxRect globalPx)
+	{
+		Point p0 = _hostCanvas.PointFromScreen(new Point(globalPx.X, globalPx.Y));
+		Point p1 = _hostCanvas.PointFromScreen(new Point(globalPx.R, globalPx.B));
+		return new Rect(
+			Math.Min(p0.X, p1.X),
+			Math.Min(p0.Y, p1.Y),
+			Math.Max(1.0, Math.Abs(p1.X - p0.X)),
+			Math.Max(1.0, Math.Abs(p1.Y - p0.Y)));
+	}
+
+	public bool TryGetHostScreenBounds(out int l, out int t, out int r, out int b)
+	{
+		try
+		{
+			if (PresentationSource.FromVisual(_hostCanvas) != null)
+			{
+				Point p0 = _hostCanvas.PointToScreen(new Point(0, 0));
+				Point p1 = _hostCanvas.PointToScreen(new Point(_hostCanvas.Width, _hostCanvas.Height));
+				l = (int) Math.Round(Math.Min(p0.X, p1.X));
+				t = (int) Math.Round(Math.Min(p0.Y, p1.Y));
+				r = (int) Math.Round(Math.Max(p0.X, p1.X));
+				b = (int) Math.Round(Math.Max(p0.Y, p1.Y));
+				return r - l >= 64 && b - t >= 64;
+			}
+		}
+		catch { }
+		l = t = r = b = 0;
+		return false;
+	}
+
+	public void RegrabOnSticker(Point grabMeshDip)
+	{
+		_uGrab = Math.Clamp((grabMeshDip.X - _targetDip.X) / Math.Max(1.0, _targetDip.Width), 0.05, 0.95);
+		_vGrab = Math.Clamp((grabMeshDip.Y - _targetDip.Y) / Math.Max(1.0, _targetDip.Height), 0.05, 0.95);
+		for (int r = 0; r < GridN; r++)
+		{
+			double v = r / (double) Div;
+			for (int c = 0; c < GridN; c++)
+			{
+				double u = c / (double) Div;
+				double du = u - _uGrab, dv = v - _vGrab;
+				_grabDist[r * GridN + c] = Math.Sqrt(du * du + dv * dv);
+			}
+		}
+		_originDip = new Rect(
+			grabMeshDip.X - _uGrab * _targetDip.Width,
+			grabMeshDip.Y - _vGrab * _targetDip.Height,
+			_targetDip.Width,
+			_targetDip.Height);
+		_leadOffset = default;
+		_prevLeadOffset = default;
+		_leadVel = default;
+		_pullScale = 1.0;
+		_phase = 0;
+		_phaseElapsed = 0;
+		_controlsRevealed = false;
+		_lastTicks = Stopwatch.GetTimestamp();
+	}
+
+	public void UpdateStickerRedrag(double leadDxDip, double leadDyDip)
+	{
+		_leadOffset = new Point(leadDxDip, leadDyDip);
+		_pullScale = 1.0;
+	}
+
+	public void ReleaseFromStickerRedrag(Rect newTargetLocalDip)
+	{
+		_targetDip = newTargetLocalDip;
+		_phase = 1;
+		_phaseElapsed = 0;
+		_controlsRevealed = false;
+		_lastTicks = Stopwatch.GetTimestamp();
+	}
+
 	public void ReleaseToSticker(Rect targetLocalDip, StickerWin cloakedTarget, Vector clickImpulse, Action onFinished)
 	{
 		_targetDip = targetLocalDip;
@@ -213,6 +306,8 @@ internal sealed class StickerMesh
 		_onFinished = onFinished;
 		_phase = 1;
 		_phaseElapsed = 0;
+		_controlsRevealed = false;
+		cloakedTarget.BindSettlingMesh(this);
 
 		if (!_active)
 		{
@@ -230,6 +325,7 @@ internal sealed class StickerMesh
 			_hostCanvas.Children.Add(_vp);
 			_lastTicks = Stopwatch.GetTimestamp();
 			_active = true;
+			EnsureKeepAliveClock();
 			CompositionTarget.Rendering += OnFrame;
 		}
 	}
@@ -291,12 +387,15 @@ internal sealed class StickerMesh
 	public void FinishOrAbortImmediate(bool revealSticker)
 	{
 		var sticker = _cloakedSticker;
+		var finCb = _onFinished;
 		StopLoop();
 		_cloakedSticker = null;
 		_onFinished = null;
 		_onReverted = null;
+		sticker?.ClearSettlingMesh(this);
 		if (revealSticker && sticker != null)
 			sticker.RevealFromCloak();
+		finCb?.Invoke();
 	}
 
 	private void StopLoop()
@@ -306,6 +405,8 @@ internal sealed class StickerMesh
 			_active = false;
 			CompositionTarget.Rendering -= OnFrame;
 		}
+		_keepAliveClock?.Controller?.Remove();
+		_keepAliveClock = null;
 		_hostCanvas.Children.Remove(_vp);
 	}
 
@@ -357,8 +458,15 @@ internal sealed class StickerMesh
 			StepJellySettle(h, out maxErr, out maxSpd);
 		FlushPositions();
 
-		double maxDur = (_phase == 1 ? 0.72 : 0.42) * Math.Max(1.0, _jelly);
-		if ((_phaseElapsed >= 0.16 && maxErr < 0.22 && maxSpd < 6.0) || _phaseElapsed >= maxDur)
+		if (_phase == 1 && !_controlsRevealed && _phaseElapsed >= ControlsRevealSec)
+		{
+			_controlsRevealed = true;
+			_cloakedSticker?.RevealControlsWhileSettling();
+		}
+
+		bool settled = _phaseElapsed >= 0.16 && maxErr < 0.03 && maxSpd < 0.15;
+		bool revertTimeout = _phase == 2 && _phaseElapsed >= 0.42 * Math.Clamp(Math.Max(1.0, Math.Abs(_jelly)), 1.0, 4.0);
+		if (settled || revertTimeout)
 		{
 			SnapVerticesToRect(_targetDip);
 			FlushPositions();
@@ -370,6 +478,7 @@ internal sealed class StickerMesh
 				_cloakedSticker = null;
 				_phase = 3;
 				_handoffFrames = 2;
+				EnsureKeepAliveClock();
 				return;
 			}
 
@@ -401,10 +510,12 @@ internal sealed class StickerMesh
 		double distFactor = Math.Clamp(pullDist / 140.0, 0.0, 1.0);
 
 		// Signed angular vortex curl from lateral offset of grab point + horizontal sweep velocity
+		double absJ = Math.Abs(_jelly);
 		double swirlBase = Math.Clamp((_leadVel.X * 0.00032) + ((_uGrab - 0.5) * distFactor * 0.36), -0.42, 0.42) * _jelly;
-		double pinchStrength = 0.24 * Math.Max(velFactor, distFactor * 0.65) * Math.Min(_jelly, 1.6);
-		double lagJ = Math.Min(_jelly, 1.3);
-		double wobJ = Math.Min(_jelly, 1.5);
+		double pinchStrength = 0.24 * Math.Max(velFactor, distFactor * 0.65) * _jelly;
+		double lagJ = Math.Min(absJ, 1.42);
+		double wobJ = Math.Min(absJ, 1.85);
+		double extraWhip = _jelly > 1.0 ? (_jelly - 1.0) * 0.045 : (_jelly < 0.0 ? _jelly * 0.055 : 0.0);
 
 		for (int r = 0; r < GridN; r++)
 		{
@@ -425,18 +536,19 @@ internal sealed class StickerMesh
 				double rx = relX * cosT - relY * sinT;
 				double ry = relX * sinT + relY * cosT;
 
-				// Streamline peel necking: trailing sheet narrows gently toward the pull axis like peeled vinyl
+				// Streamline peel necking: positive narrows toward pull axis, negative flares outward
 				double lat = rx * perpX + ry * perpY;
 				double pinch = lat * pinchStrength * dNorm;
 				rx -= perpX * pinch;
 				ry -= perpY * pinch;
 
-				double tx = grabScreenX + rx;
-				double ty = grabScreenY + ry;
+				double whipScale = extraWhip * dNorm;
+				double tx = grabScreenX + rx - Math.Clamp(_leadVel.X * whipScale, -24000.0, 24000.0);
+				double ty = grabScreenY + ry - Math.Clamp(_leadVel.Y * whipScale, -24000.0, 24000.0);
 
-				// Grab point tracks finger crisply (omega=54, near-critically damped); trailing corners lag & wobble softly (omega=19, underdamped)
-				double omega = 54.0 - 35.0 * lagJ * Math.Pow(dNorm, 0.75);
-				double zeta = 0.86 - 0.44 * wobJ * dNorm;
+				// Grab point tracks finger crisply; trailing corners lag & wobble (capped below instability so huge custom values stay finite)
+				double omega = Math.Max(4.5, 54.0 - 35.0 * lagJ * Math.Pow(dNorm, 0.75));
+				double zeta = Math.Max(0.03, 0.86 - 0.44 * wobJ * dNorm);
 				double k = omega * omega;
 				double damp = 2.0 * zeta * omega;
 
@@ -451,14 +563,19 @@ internal sealed class StickerMesh
 		}
 	}
 
-	// 0% -> critically damped, 100% -> stock zeta, 200% -> half of it
-	private double Bounce(double z) => _jelly <= 1.0 ? 1.0 + (z - 1.0) * _jelly : z / _jelly;
+	// 0% -> critically damped, 100% -> stock zeta, >100% / <0% -> progressively bouncier while staying positive
+	private double Bounce(double z)
+	{
+		double a = Math.Abs(_jelly);
+		return a <= 1.0 ? 1.0 + (z - 1.0) * a : Math.Max(0.004, z / a);
+	}
 
 	private void StepJellySettle(double h, out double maxErr, out double maxSpd)
 	{
 		maxErr = 0.0;
 		maxSpd = 0.0;
 		bool toSticker = _phase == 1;
+		double dispJ = Math.Clamp(_jelly, -2.0, 2.0);
 
 		for (int r = 0; r < GridN; r++)
 		{
@@ -472,8 +589,8 @@ internal sealed class StickerMesh
 				double ty = _targetDip.Y + v * _targetDip.Height;
 
 				double dNorm = Math.Clamp(_grabDist[idx] / 1.25, 0.0, 1.0);
-				// Traveling wave dispersion: grab zone arrives slightly faster than outer corners -> authentic wobbly sticker slap!
-				double omega = toSticker ? (30.0 - 9.5 * Math.Min(_jelly, 1.5) * dNorm) : (36.0 - 8.0 * Math.Min(_jelly, 1.5) * dNorm);
+				// Traveling wave dispersion: positive lags outer corners, negative whips outer corners in first
+				double omega = toSticker ? Math.Clamp(30.0 - 9.5 * dispJ * dNorm, 8.0, 62.0) : Math.Clamp(36.0 - 8.0 * dispJ * dNorm, 10.0, 62.0);
 				double zeta = Bounce(toSticker ? 0.36 : 0.62);
 				double k = omega * omega;
 				double damp = 2.0 * zeta * omega;
@@ -517,6 +634,10 @@ internal sealed class StickerMesh
 	private void FlushPositions()
 	{
 		for (int i = 0; i < VertCount; i++)
-			_positions[i] = new Point3D(_px[i], -_py[i], 0.0);
+		{
+			double x = double.IsFinite(_px[i]) ? _px[i] : _targetDip.X;
+			double y = double.IsFinite(_py[i]) ? _py[i] : _targetDip.Y;
+			_positions[i] = new Point3D(x, -y, 0.0);
+		}
 	}
 }

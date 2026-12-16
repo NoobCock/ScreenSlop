@@ -258,6 +258,7 @@ internal sealed partial class StickerWin
 	private void NotifyHoverActivity()
 	{
 		_hoverCheckTimer?.Stop();
+		if (_settlingMesh != null && !_settlingControlsReady) return;
 		if (!_closing && !_morphing)
 			SetIslandsOpen(true, immediate: false);
 	}
@@ -411,6 +412,7 @@ internal sealed partial class StickerWin
 
 	private void ToggleTopmost()
 	{
+		FinishSettlingMeshImmediate();
 		_pinTop = !_pinTop;
 		RebindStageHostForTopmost();
 		SyncIslandStateVisuals();
@@ -431,6 +433,7 @@ internal sealed partial class StickerWin
 		nextBorder = Math.Clamp(nextBorder, 0, 16);
 		if (nextBorder == _borderDip) return;
 
+		FinishSettlingMeshImmediate();
 		StopResetAnim();
 		StopOuterZoomAnim(syncResting: false);
 		double ws = WinScale();
@@ -484,6 +487,7 @@ internal sealed partial class StickerWin
 	private void EditStickerInBuiltIn()
 	{
 		CloseContextMenu();
+		FinishSettlingMeshImmediate();
 		var cropped = ExtractVisibleCroppedBitmap();
 		var rc = GetVisibleCardGlobalPx();
 		bool hasRim = _borderDip > 0;

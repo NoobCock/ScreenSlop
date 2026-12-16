@@ -73,6 +73,9 @@ internal sealed partial class StickerWin
 	private bool _locked;
 	private bool _closing;
 	private bool _cloakedWaiting;
+	private StickerMesh? _settlingMesh;
+	private bool _settlingControlsReady;
+	private Point _redragStartMeshDip;
 	private long _suppressMenuDeactivateUntil;
 
 	private int _cardPxX, _cardPxY;
@@ -213,10 +216,62 @@ internal sealed partial class StickerWin
 		return win;
 	}
 
+	internal void BindSettlingMesh(StickerMesh mesh)
+	{
+		_settlingMesh = mesh;
+		_settlingControlsReady = false;
+		if (_closing || _host == null || _host.Hwnd == IntPtr.Zero) return;
+		_cloakedWaiting = false;
+		_cardUnit.Opacity = 0.0;
+		_shadowGrid.Opacity = 0.0;
+		_stage.Visibility = Visibility.Visible;
+		SyncRestingLayoutAndWindow();
+		_host.MarkLayoutDirty();
+		_host.UpdateLayout();
+		_host.EnsureUncloaked();
+	}
+
+	internal void ClearSettlingMesh(StickerMesh mesh)
+	{
+		if (ReferenceEquals(_settlingMesh, mesh))
+		{
+			_settlingMesh = null;
+			_settlingControlsReady = false;
+		}
+	}
+
+	internal void RevealControlsWhileSettling()
+	{
+		if (_closing || _host == null || _host.Hwnd == IntPtr.Zero || _dragMode == 4) return;
+		_settlingControlsReady = true;
+		_cloakedWaiting = false;
+		_cardUnit.Opacity = 0.0;
+		_shadowGrid.Opacity = 0.0;
+		_stage.Visibility = Visibility.Visible;
+		SyncRestingLayoutAndWindow();
+		_host.MarkLayoutDirty();
+		_host.UpdateLayout();
+		_host.EnsureUncloaked();
+		SetIslandsOpen(true, immediate: false);
+	}
+
+	private void FinishSettlingMeshImmediate()
+	{
+		var m = _settlingMesh;
+		if (m == null) return;
+		_settlingMesh = null;
+		_settlingControlsReady = false;
+		RevealFromCloak(fadeShadow: true);
+		m.FinishOrAbortImmediate(revealSticker: false);
+	}
+
 	public void RevealFromCloak(bool fadeShadow = false)
 	{
 		if (_closing || _host == null || _host.Hwnd == IntPtr.Zero) return;
 		_cloakedWaiting = false;
+		_settlingMesh = null;
+		_settlingControlsReady = false;
+		_cardUnit.Opacity = 1.0;
 		_shadowGrid.BeginAnimation(UIElement.OpacityProperty, null);
 		if (fadeShadow && App.Inst.Config.AnimUi)
 		{
@@ -542,6 +597,31 @@ internal sealed partial class StickerWin
 		if (_locked)
 			return;
 
+		if (e.ChangedButton == MouseButton.Left && e.ClickCount == 1 && _settlingMesh != null)
+		{
+			Point ptLocal = e.GetPosition(_cardUnit);
+			if (HitCropZone(ptLocal) < 0)
+			{
+				StopResetAnim();
+				_settlingControlsReady = false;
+				SetIslandsOpen(false, immediate: false);
+				_downStageDip = e.GetPosition(_host.Root);
+				_origCardPxX = _cardPxX;
+				_origCardPxY = _cardPxY;
+				Win32.GetCursorPos(out var curPt);
+				_redragStartMeshDip = _settlingMesh.ScreenPxToCanvasDip(curPt.X, curPt.Y);
+				_settlingMesh.RegrabOnSticker(_redragStartMeshDip);
+				if (_host != null && _host.Hwnd != IntPtr.Zero)
+					ShotToastWin.RaiseActiveHostsAbove(_host.Hwnd);
+				_dragMode = 4;
+				_cardUnit.Cursor = Cursors.SizeAll;
+				_cardUnit.CaptureMouse();
+				e.Handled = true;
+				return;
+			}
+		}
+
+		FinishSettlingMeshImmediate();
 		if (_morphing)
 		{
 			StopMorph();
@@ -621,6 +701,32 @@ internal sealed partial class StickerWin
 		double ws = WinScale();
 		double dxPx = dxDip * ws;
 		double dyPx = dyDip * ws;
+
+		if (_dragMode == 4)
+		{
+			if (_settlingMesh == null)
+			{
+				EndDrag();
+				return;
+			}
+			Win32.GetCursorPos(out var curPt);
+			Point curMeshDip = _settlingMesh.ScreenPxToCanvasDip(curPt.X, curPt.Y);
+			_settlingMesh.UpdateStickerRedrag(curMeshDip.X - _redragStartMeshDip.X, curMeshDip.Y - _redragStartMeshDip.Y);
+
+			int cardWpx = Math.Max(16, (int) Math.Round(_cardUnit.Width * ws));
+			int cardHpx = Math.Max(16, (int) Math.Round(_cardUnit.Height * ws));
+			int nx = (int) Math.Round(_origCardPxX + dxPx);
+			int ny = (int) Math.Round(_origCardPxY + dyPx);
+			if (_settlingMesh.TryGetHostScreenBounds(out int ml, out int mt, out int mr, out int mb))
+			{
+				int pad = (int) Math.Round(12.0 * ws);
+				nx = Math.Clamp(nx, ml + pad, Math.Max(ml + pad, mr - cardWpx - pad));
+				ny = Math.Clamp(ny, mt + pad, Math.Max(mt + pad, mb - cardHpx - pad));
+			}
+			_cardPxX = nx;
+			_cardPxY = ny;
+			return;
+		}
 
 		if (_dragMode == 1)
 		{
@@ -734,17 +840,29 @@ internal sealed partial class StickerWin
 				_cardUnit.ReleaseMouseCapture();
 			return;
 		}
+		int prevMode = _dragMode;
 		_dragMode = 0;
 		if (_cardUnit.IsMouseCaptured)
 			_cardUnit.ReleaseMouseCapture();
 		SyncRestingLayoutAndWindow();
 		_cardUnit.Cursor = _locked ? Cursors.Arrow : Cursors.SizeAll;
+
+		if (prevMode == 4 && _settlingMesh != null)
+		{
+			_cardUnit.Opacity = 0.0;
+			_shadowGrid.Opacity = 0.0;
+			var targetDip = _settlingMesh.ScreenRectToCanvasDip(GetVisibleCardGlobalPx());
+			_settlingMesh.ReleaseFromStickerRedrag(targetDip);
+			return;
+		}
+
 		ScheduleHoverCheck();
 	}
 
 	private void OnCardMouseWheel(object sender, MouseWheelEventArgs e)
 	{
 		if (_closing || _locked || e.Delta == 0) return;
+		FinishSettlingMeshImmediate();
 		if (_morphing)
 		{
 			StopMorph();
@@ -859,6 +977,17 @@ internal sealed partial class StickerWin
 	private void AnimateClose()
 	{
 		if (_closing) return;
+		if (_settlingMesh != null)
+		{
+			var m = _settlingMesh;
+			_settlingMesh = null;
+			m.FinishOrAbortImmediate(revealSticker: false);
+			if (_cardUnit.Opacity < 0.05)
+			{
+				CloseImmediate();
+				return;
+			}
+		}
 		_closing = true;
 		StopMorph();
 		StopResetAnim();
@@ -891,6 +1020,9 @@ internal sealed partial class StickerWin
 	private void CloseImmediate()
 	{
 		_closing = true;
+		var m = _settlingMesh;
+		_settlingMesh = null;
+		m?.FinishOrAbortImmediate(revealSticker: false);
 		StopMorph();
 		StopResetAnim();
 		StopInnerZoomAnim();

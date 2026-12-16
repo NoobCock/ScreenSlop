@@ -159,7 +159,7 @@ internal sealed partial class StickerWin
 		double baseSx = (_morphStartDip.Width + (_morphEndDip.Width - _morphStartDip.Width) * k) / Math.Max(1.0, _morphEndDip.Width);
 		double baseSy = (_morphStartDip.Height + (_morphEndDip.Height - _morphStartDip.Height) * k) / Math.Max(1.0, _morphEndDip.Height);
 
-		double env = Math.Exp(-5.6 * t) * (1.0 - t) * Math.Clamp(App.Inst.Config.JellyStrength / 100.0, 0.0, 2.0);
+		double env = Math.Exp(-5.6 * t) * (1.0 - t) * (App.Inst.Config.JellyStrength / 100.0);
 		double wave = Math.Sin(t * Math.PI * 3.5);
 		double stretch = 1.0 + 0.095 * env * wave;
 		double squash = 1.0 - 0.072 * env * wave;
