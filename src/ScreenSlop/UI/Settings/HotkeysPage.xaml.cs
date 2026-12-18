@@ -35,6 +35,8 @@ public partial class HotkeysPage : SettingsPage
 			c.Save();
 			App.Inst.RefreshHotkeys();
 		};
+		SwBlockExclusiveFullscreen.Click += (_, _) =>
+			SaveUi(c => c.DisableHotkeysInExclusiveFullscreen = SwBlockExclusiveFullscreen.IsChecked == true);
 	}
 
 	internal void ApplyLang()
@@ -44,6 +46,7 @@ public partial class HotkeysPage : SettingsPage
 		LblHkRegion.Text = Locale.Text("区域 / 窗口截屏", "Region / Window Capture");
 		LblHkFull.Text = Locale.Text("直接截取全屏", "Fullscreen Capture");
 		LblHkActive.Text = Locale.Text("截取当前活动窗口", "Active Window Capture");
+		LblBlockExclusiveFullscreen.Text = Locale.Text("独占全屏时禁用快捷键", "Disable Hotkeys in Exclusive Fullscreen");
 
 		string errTxt = Locale.Text("已被占用", "In use");
 		string errTip = Locale.Text("该快捷键已被系统或其他软件占用", "Hotkey is already registered by Windows or another app");
@@ -51,6 +54,11 @@ public partial class HotkeysPage : SettingsPage
 		BadgeErrRegion.ToolTip = BadgeErrFull.ToolTip = BadgeErrActive.ToolTip = errTip;
 		BtnClrRegion.ToolTip = BtnClrFull.ToolTip = BtnClrActive.ToolTip = Locale.Text("清除", "Clear");
 		UpdateHkLabels();
+	}
+
+	internal void Init(AppConfig c)
+	{
+		SwBlockExclusiveFullscreen.IsChecked = c.DisableHotkeysInExclusiveFullscreen;
 	}
 
 	private void BeginRec(int slot)

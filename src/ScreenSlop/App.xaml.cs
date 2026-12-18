@@ -143,7 +143,11 @@ public partial class App : Application
 				_ => -1
 			};
 			if (mode >= 0)
+			{
+				if (Config.DisableHotkeysInExclusiveFullscreen && Win32.IsExclusiveFullscreenActive())
+					return IntPtr.Zero;
 				Dispatcher.BeginInvoke(DispatcherPriority.Send, () => _ = TriggerCaptureAsync(mode, fromPanel: false));
+			}
 			return IntPtr.Zero;
 		}
 
@@ -423,6 +427,9 @@ public partial class App : Application
 	// mode: 0 = region/window, 1 = direct fullscreen, 2 = direct active window
 	public async Task TriggerCaptureAsync(int mode, bool fromPanel)
 	{
+		if (!fromPanel && Config.DisableHotkeysInExclusiveFullscreen && Win32.IsExclusiveFullscreenActive())
+			return;
+
 		if (!fromPanel && mode is 1 or 2)
 		{
 			TriggerFastDirectHotkey(mode);

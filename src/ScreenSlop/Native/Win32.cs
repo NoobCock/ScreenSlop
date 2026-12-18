@@ -107,6 +107,7 @@ internal static class Win32
 	public const uint MOD_SHIFT = 0x0004;
 	public const uint MOD_WIN = 0x0008;
 	public const uint MOD_NOREPEAT = 0x4000;
+	public const int QUNS_RUNNING_D3D_FULL_SCREEN = 3;
 
 	public const int WM_NULL = 0x0000;
 	public const int WM_ERASEBKGND = 0x0014;
@@ -372,6 +373,7 @@ internal static class Win32
 	[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 	[DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 	[DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+	[DllImport("shell32.dll")] public static extern int SHQueryUserNotificationState(out int pquns);
 	[DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr lprcClip, MonitorEnumProc lpfnEnum, IntPtr dwData);
 	[DllImport("user32.dll", CharSet = CharSet.Auto)] public static extern bool GetMonitorInfo(IntPtr hMonitor, ref MONITORINFO lpmi);
 	[DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint dwFlags);
@@ -509,6 +511,19 @@ internal static class Win32
 		if (hwnd == IntPtr.Zero) return;
 		int val = cloak ? 1 : 0;
 		DwmSetWindowAttribute(hwnd, DWMWA_CLOAK, ref val, sizeof(int));
+	}
+
+	// A Direct3D app is running in exclusive fullscreen.
+	public static bool IsExclusiveFullscreenActive()
+	{
+		try
+		{
+			return SHQueryUserNotificationState(out int state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN;
+		}
+		catch
+		{
+			return false;
+		}
 	}
 
 	// monitor-sized overlay != fullscreen game; stop explorer from dropping the taskbar under the foreground window

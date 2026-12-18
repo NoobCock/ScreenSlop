@@ -35,6 +35,7 @@ public sealed class AppConfig
 	public bool FullAllMonitors { get; set; } = false;
 	public bool ExcludeSelf { get; set; } = true;
 	public bool CaptureCursor { get; set; } = true;
+	public bool DisableHotkeysInExclusiveFullscreen { get; set; } = true;
 	public int DelaySec { get; set; } = 0;
 
 	public string SaveDir { get; set; } = Path.Combine(
