@@ -89,4 +89,21 @@
 			</StackPanel>
 		</Grid>
 	</Border>
+
+	<Border Style="{StaticResource SettingCard}"
+			Tag="独占全屏 全屏游戏 禁用快捷键 阻止截屏 exclusive fullscreen game disable hotkeys block capture">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE7BA;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblBlockExclusiveFullscreen" Text="独占全屏时禁用快捷键" FontSize="14" Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<CheckBox x:Name="SwBlockExclusiveFullscreen" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
+		</Grid>
+	</Border>
 </local:SettingsPage>

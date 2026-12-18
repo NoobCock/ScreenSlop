@@ -36,6 +36,7 @@ public partial class MainWindow : Window
 		var c = App.Inst.Config;
 		CaptureSettings.Init(c);
 		AnnotationSettings.Init(c);
+		HotkeySettings.Init(c);
 		OutputSettings.Init(c);
 		GeneralSettings.Init(c);
 
