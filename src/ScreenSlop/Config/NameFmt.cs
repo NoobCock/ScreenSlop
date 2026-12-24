@@ -13,13 +13,13 @@ public static class NameFmt
 {
 	public readonly record struct TokenDef(string Token, string InsertText, string DescZh, string DescEn);
 	public readonly record struct CatDef(string NameZh, string NameEn, TokenDef[] Tokens);
-	public readonly record struct CaptureMeta(int Width, int Height, string WindowTitle, string ProcessName);
+	public readonly record struct CaptureMeta(int Width, int Height, string WindowTitle, string ProcessName, string CapTitle = "", string CapProcess = "");
 
 	// Ordered longest-first inside OrderedKeys so single-pass prefix matching never confuses %width/%w, %height/%h, %yy/%y, %mon2/%mo
 	private static readonly string[] OrderedKeys =
 	[
 		"radjective", "ranimal", "remoji",
-		"height", "width",
+		"height", "width", "cpwt", "cppn",
 		"mon2", "unix", "guid",
 		"iAa", "mon", "rna", "uln",
 		"yy", "mo", "w2", "wy", "mi", "ms", "pm", "pn",
@@ -69,8 +69,10 @@ public static class NameFmt
 
 	private static readonly CatDef CatWindow = new("窗口", "Window",
 	[
-		new("%t",  "%t",  "活动窗口标题",     "Active window title"),
-		new("%pn", "%pn", "活动窗口的进程名", "Active window process name")
+		new("%t",    "%t",    "活动窗口标题",           "Active window title"),
+		new("%pn",   "%pn",   "活动窗口的进程名",       "Active window process name"),
+		new("%cpwt", "%cpwt", "被截取窗口的标题",       "Captured window title"),
+		new("%cppn", "%cppn", "被截取窗口的进程名",     "Captured window process name")
 	]);
 
 	private static readonly CatDef CatDateTime = new("日期时间", "Date & Time",
@@ -186,7 +188,7 @@ public static class NameFmt
 		int incVal = cfg.AutoIncrement + 1;
 		int pw = Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CXSCREEN));
 		int ph = Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CYSCREEN));
-		var previewMeta = new CaptureMeta(pw, ph, "ScreenSlop", "ScreenSlop");
+		var previewMeta = new CaptureMeta(pw, ph, "ScreenSlop", "ScreenSlop", "ScreenSlop", "ScreenSlop");
 
 		string dir = ResolveDirectory(cfg, now, isPreview: true, out _, previewMeta);
 		string name = ResolveFileName(cfg, now, incVal, isPreview: true, out _, previewMeta);
@@ -296,6 +298,14 @@ public static class NameFmt
 				if (meta is { ProcessName.Length: > 0 } mp) return mp.ProcessName;
 				if (isPreview) return "ScreenSlop";
 				return Win32.ReadWindowMeta(Win32.GetForegroundWindow()).ProcessName;
+			case "cpwt":
+				if (meta is { CapTitle.Length: > 0 } ct) return ct.CapTitle;
+				if (meta is { WindowTitle.Length: > 0 } ft) return ft.WindowTitle;
+				return isPreview ? "ScreenSlop" : Win32.ReadWindowMeta(Win32.GetForegroundWindow()).Title;
+			case "cppn":
+				if (meta is { CapProcess.Length: > 0 } cp) return cp.CapProcess;
+				if (meta is { ProcessName.Length: > 0 } fp) return fp.ProcessName;
+				return isPreview ? "ScreenSlop" : Win32.ReadWindowMeta(Win32.GetForegroundWindow()).ProcessName;
 			case "width":
 				if (meta is { Width: > 0 } mw) return mw.Width.ToString(CultureInfo.InvariantCulture);
 				return Math.Max(1, Win32.GetSystemMetrics(Win32.SM_CXSCREEN)).ToString(CultureInfo.InvariantCulture);

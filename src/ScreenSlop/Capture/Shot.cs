@@ -33,19 +33,15 @@ public sealed unsafe partial class Shot
 
 	public NameFmt.CaptureMeta BuildMeta(int width, int height, PxRect? localBox = null, IntPtr hintHwnd = default)
 	{
-		string title = ActiveTitle;
-		string proc = ActiveProcess;
+		string capTitle = "";
+		string capProc = "";
 		if (localBox is { Empty: false } box)
 		{
 			IntPtr h = ResolveWinForBox(box, hintHwnd);
 			if (h != IntPtr.Zero)
-			{
-				var (t, p) = Win32.ReadWindowMeta(h);
-				if (!string.IsNullOrEmpty(t)) title = t;
-				if (!string.IsNullOrEmpty(p)) proc = p;
-			}
+				(capTitle, capProc) = Win32.ReadWindowMeta(h);
 		}
-		return new NameFmt.CaptureMeta(width, height, title, proc);
+		return new NameFmt.CaptureMeta(width, height, ActiveTitle, ActiveProcess, capTitle, capProc);
 	}
 
 	public Color PixelAt(int x, int y)
@@ -145,7 +141,8 @@ public sealed unsafe partial class Shot
 	internal static DirectGrab GrabDirect(int mode, bool fullAllMonitors, IntPtr ignoreHwnd, PxRect? activeOverlayLocalBox, bool includeCursor = false)
 	{
 		PxRect globalRc = ResolveDirectGlobalRect(mode, fullAllMonitors, ignoreHwnd, activeOverlayLocalBox, out IntPtr activeHwnd);
-		var (winTitle, winProc) = Win32.ReadWindowMeta(activeHwnd != IntPtr.Zero ? activeHwnd : ResolveActiveDesktopHwnd(ignoreHwnd));
+		var (winTitle, winProc) = Win32.ReadWindowMeta(ResolveActiveDesktopHwnd(ignoreHwnd));
+		var (capTitle, capProc) = activeHwnd != IntPtr.Zero ? Win32.ReadWindowMeta(activeHwnd) : ("", "");
 		int w = Math.Max(1, globalRc.W);
 		int h = Math.Max(1, globalRc.H);
 		int stride = w * 4;
@@ -204,7 +201,7 @@ public sealed unsafe partial class Shot
 			}
 		}
 
-		var meta = new NameFmt.CaptureMeta(w, h, winTitle, winProc);
+		var meta = new NameFmt.CaptureMeta(w, h, winTitle, winProc, capTitle, capProc);
 		return new DirectGrab(raw, w, h, stride, globalRc, meta);
 	}
 
