@@ -18,8 +18,8 @@ internal sealed class VarFlyout
 	private const double CatRowStep = 34.0;
 
 	private readonly Window _owner;
-	private readonly Popup _pop;
-	private readonly Grid _card;
+	private readonly Popup _catPop;
+	private readonly Popup _subPop;
 
 	private readonly Border _catPane;
 	private readonly Border _catBody;
@@ -33,7 +33,6 @@ internal sealed class VarFlyout
 	private readonly Border _subBody;
 	private readonly ScaleTransform _subAnimSc = new(1, 1);
 	private readonly TranslateTransform _subAnimTr = new(0, 0);
-	private readonly TranslateTransform _subOffsetTr = new(0, 0);
 	private readonly StackPanel _subStack = new();
 
 	private readonly Dictionary<TextBox, NameFmt.CatDef[]> _boxCats = new();
@@ -58,14 +57,11 @@ internal sealed class VarFlyout
 	{
 		_owner = owner;
 
-		var host = new Grid { Margin = new Thickness(16, 14, 16, 20), Focusable = false };
-		TextOptions.SetTextFormattingMode(host, TextFormattingMode.Display);
-		TextOptions.SetTextRenderingMode(host, TextRenderingMode.Grayscale);
-		_card = new Grid { Focusable = false };
-		_card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-		_card.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+		// Left category popup (constant height, never shifts when switching categories)
+		var catHost = new Grid { Margin = new Thickness(16, 14, 16, 20), Focusable = false };
+		TextOptions.SetTextFormattingMode(catHost, TextFormattingMode.Display);
+		TextOptions.SetTextRenderingMode(catHost, TextRenderingMode.Grayscale);
 
-		// Left category pane with gliding active pill
 		var catInner = new Grid { Focusable = false };
 		_catPill = new Border
 		{
@@ -89,44 +85,55 @@ internal sealed class VarFlyout
 		catTg.Children.Add(_catSc);
 		catTg.Children.Add(_catTr);
 		_catPane.RenderTransform = catTg;
-		Grid.SetColumn(_catPane, 0);
-		_card.Children.Add(_catPane);
+		var catAnchor = new Border { Child = _catPane, Focusable = false };
+		catHost.Children.Add(catAnchor);
 
-		// Right expanded hint sub-window with independent unfold + vertical follow transforms
-		var subScroll = new ScrollViewer
-		{
-			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-			HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-			MaxHeight = 560,
-			Focusable = false,
-			Content = _subStack
-		};
-		// Reserve 5 * CatRowStep bottom layout room inside PopupRoot so GPU TranslateTransform Y never clips bottom rows/shadow
-		_subPane = MakeMenuShell(subScroll, minW: 294, out _subBody);
-		_subPane.Margin = new Thickness(5, 0, 0, CatRowStep * 5);
-		_subPane.VerticalAlignment = VerticalAlignment.Top;
-		_subPane.RenderTransformOrigin = new Point(0, 0);
-		var subTg = new TransformGroup();
-		subTg.Children.Add(_subAnimSc);
-		subTg.Children.Add(_subAnimTr);
-		subTg.Children.Add(_subOffsetTr);
-		_subPane.RenderTransform = subTg;
-		Grid.SetColumn(_subPane, 1);
-		_card.Children.Add(_subPane);
-
-		host.Children.Add(_card);
-
-		_pop = new Popup
+		_catPop = new Popup
 		{
 			AllowsTransparency = true,
 			Placement = PlacementMode.Custom,
 			PopupAnimation = PopupAnimation.None,
 			StaysOpen = true,
 			Focusable = false,
-			Child = host
+			Child = catHost,
+			CustomPopupPlacementCallback = PlaceCatPopup
 		};
-		_pop.CustomPopupPlacementCallback = PlaceFlyout;
-		App.Inst.AttachPopupExclusion(_pop);
+		App.Inst.AttachPopupExclusion(_catPop);
+
+		// Right submenu popup (independent HWND so tall categories clamp to screen bounds without shoving _catPop)
+		var subHost = new Grid { Margin = new Thickness(16, 14, 16, 20), Focusable = false };
+		TextOptions.SetTextFormattingMode(subHost, TextFormattingMode.Display);
+		TextOptions.SetTextRenderingMode(subHost, TextRenderingMode.Grayscale);
+
+		var subScroll = new ScrollViewer
+		{
+			VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+			HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+			MaxHeight = 520,
+			Focusable = false,
+			Content = _subStack
+		};
+		_subPane = MakeMenuShell(subScroll, minW: 294, out _subBody);
+		_subPane.VerticalAlignment = VerticalAlignment.Top;
+		_subPane.RenderTransformOrigin = new Point(0, 0);
+		var subTg = new TransformGroup();
+		subTg.Children.Add(_subAnimSc);
+		subTg.Children.Add(_subAnimTr);
+		_subPane.RenderTransform = subTg;
+		subHost.Children.Add(_subPane);
+
+		_subPop = new Popup
+		{
+			AllowsTransparency = true,
+			Placement = PlacementMode.Custom,
+			PlacementTarget = catAnchor,
+			PopupAnimation = PopupAnimation.None,
+			StaysOpen = true,
+			Focusable = false,
+			Child = subHost,
+			CustomPopupPlacementCallback = PlaceSubPopup
+		};
+		App.Inst.AttachPopupExclusion(_subPop);
 
 		_owner.PreviewMouseDown += OnOwnerPreviewMouseDown;
 		_owner.PreviewKeyDown += OnOwnerPreviewKeyDown;
@@ -134,6 +141,8 @@ internal sealed class VarFlyout
 		_owner.LocationChanged += (_, _) => Hide(animate: false);
 		_owner.SizeChanged += (_, _) => Hide(animate: false);
 	}
+
+	private bool IsMouseOverFlyout => _catPane.IsMouseOver || _subPane.IsMouseOver;
 
 	public void AttachInputBox(TextBox box, FrameworkElement pairBtn, NameFmt.CatDef[]? categories = null)
 	{
@@ -147,7 +156,7 @@ internal sealed class VarFlyout
 		{
 			_editingPctIdx[box] = -1;
 			if (!_logicalOpen || !ReferenceEquals(_targetBox, box)) return;
-			if (_card.IsMouseOver || pairBtn.IsMouseOver) return;
+			if (IsMouseOverFlyout || pairBtn.IsMouseOver) return;
 			Hide(animate: App.Inst.Config.AnimUi);
 		};
 	}
@@ -376,7 +385,7 @@ internal sealed class VarFlyout
 		return new Border { Child = wrap, Focusable = false };
 	}
 
-	private CustomPopupPlacement[] PlaceFlyout(Size popupSize, Size targetSize, Point offset)
+	private CustomPopupPlacement[] PlaceCatPopup(Size popupSize, Size targetSize, Point offset)
 	{
 		var dpi = VisualTreeHelper.GetDpi(_owner);
 		double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
@@ -402,8 +411,25 @@ internal sealed class VarFlyout
 
 		return
 		[
-			new CustomPopupPlacement(new Point(xRight, yTopAlign), PopupPrimaryAxis.Horizontal),
+			new CustomPopupPlacement(new Point(xRight, yTopAlign), PopupPrimaryAxis.Vertical),
 			new CustomPopupPlacement(new Point(xBelowLeft, yBelow), PopupPrimaryAxis.Vertical)
+		];
+	}
+
+	private CustomPopupPlacement[] PlaceSubPopup(Size popupSize, Size targetSize, Point offset)
+	{
+		var dpi = VisualTreeHelper.GetDpi(_owner);
+		double sx = dpi.DpiScaleX > 0 ? dpi.DpiScaleX : 1.0;
+		double sy = dpi.DpiScaleY > 0 ? dpi.DpiScaleY : 1.0;
+
+		double xRight = targetSize.Width + (5.0 - 16.0) * sx;
+		double xLeft = -popupSize.Width + (16.0 - 5.0) * sx;
+		double y = -14.0 * sy;
+
+		return
+		[
+			new CustomPopupPlacement(new Point(xRight, y), PopupPrimaryAxis.Vertical),
+			new CustomPopupPlacement(new Point(xLeft, y), PopupPrimaryAxis.Vertical)
 		];
 	}
 
@@ -426,7 +452,7 @@ internal sealed class VarFlyout
 
 	private void ShowCore(FrameworkElement anchorElem, TextBox targetBox, bool viaTyping, int initialCat, NameFmt.CatDef[] cats)
 	{
-		bool wasOpen = _pop.IsOpen;
+		bool wasOpen = _catPop.IsOpen;
 		_anchorElem = anchorElem;
 		_targetBox = targetBox;
 		_curCats = cats;
@@ -439,17 +465,24 @@ internal sealed class VarFlyout
 		_activeCat = -1;
 		SelectCategory(Math.Clamp(initialCat, 0, _curCats.Length - 1), animate: false);
 
-		if (wasOpen && !ReferenceEquals(_pop.PlacementTarget, anchorElem))
-			_pop.IsOpen = false;
+		if (wasOpen && !ReferenceEquals(_catPop.PlacementTarget, anchorElem))
+		{
+			_subPop.IsOpen = false;
+			_catPop.IsOpen = false;
+		}
 
-		_pop.PlacementTarget = anchorElem;
-		_card.IsHitTestVisible = true;
+		_catPop.PlacementTarget = anchorElem;
+		_catPane.IsHitTestVisible = true;
+		_subPane.IsHitTestVisible = true;
 
 		bool anim = App.Inst.Config.AnimUi && _owner.IsVisible;
 		if (!anim)
 		{
 			ResetOpenTransforms();
-			_pop.IsOpen = true;
+			_catPop.IsOpen = true;
+			_catPop.Child?.UpdateLayout();
+			_subPop.VerticalOffset = _activeCat * CatRowStep;
+			_subPop.IsOpen = true;
 			return;
 		}
 
@@ -467,8 +500,12 @@ internal sealed class VarFlyout
 		_subAnimTr.X = -16.0;
 		_subAnimTr.Y = 0.0;
 
-		_pop.IsOpen = true;
-		_pop.Child?.UpdateLayout();
+		_catPop.IsOpen = true;
+		_catPop.Child?.UpdateLayout();
+		_subPop.BeginAnimation(Popup.VerticalOffsetProperty, null);
+		_subPop.VerticalOffset = _activeCat * CatRowStep;
+		_subPop.IsOpen = true;
+		_subPop.Child?.UpdateLayout();
 		_owner.Dispatcher.Invoke(() => { }, DispatcherPriority.Render);
 
 		if (_animTok != tok) return;
@@ -505,7 +542,7 @@ internal sealed class VarFlyout
 	{
 		if (!keepEditSession && _targetBox != null)
 			_editingPctIdx[_targetBox] = -1;
-		if (!_logicalOpen && !_pop.IsOpen) return;
+		if (!_logicalOpen && !_catPop.IsOpen && !_subPop.IsOpen) return;
 		_logicalOpen = false;
 		_openedByTyping = false;
 		_filterPrefix = "";
@@ -513,12 +550,14 @@ internal sealed class VarFlyout
 
 		if (!animate || !App.Inst.Config.AnimUi || !_owner.IsVisible)
 		{
-			_pop.IsOpen = false;
+			_subPop.IsOpen = false;
+			_catPop.IsOpen = false;
 			ResetOpenTransforms();
 			return;
 		}
 
-		_card.IsHitTestVisible = false;
+		_catPane.IsHitTestVisible = false;
+		_subPane.IsHitTestVisible = false;
 		Subpx.Begin(_catBody);
 		Subpx.Begin(_subBody);
 		var ease = Md3DecelEase.Shared;
@@ -539,7 +578,8 @@ internal sealed class VarFlyout
 		fade.Completed += (_, _) =>
 		{
 			if (_animTok != tok || _logicalOpen) return;
-			_pop.IsOpen = false;
+			_subPop.IsOpen = false;
+			_catPop.IsOpen = false;
 			ResetOpenTransforms();
 		};
 		_catPane.BeginAnimation(UIElement.OpacityProperty, fade);
@@ -559,6 +599,7 @@ internal sealed class VarFlyout
 		_subAnimSc.BeginAnimation(ScaleTransform.ScaleYProperty, null);
 		_subAnimTr.BeginAnimation(TranslateTransform.XProperty, null);
 		_subAnimTr.BeginAnimation(TranslateTransform.YProperty, null);
+		_subPop.BeginAnimation(Popup.VerticalOffsetProperty, null);
 	}
 
 	private void ResetOpenTransforms()
@@ -574,7 +615,8 @@ internal sealed class VarFlyout
 		_subAnimTr.X = 0.0; _subAnimTr.Y = 0.0;
 		Subpx.End(_catBody);
 		Subpx.End(_subBody);
-		_card.IsHitTestVisible = true;
+		_catPane.IsHitTestVisible = true;
+		_subPane.IsHitTestVisible = true;
 	}
 
 	private void RebuildCategories()
@@ -660,17 +702,15 @@ internal sealed class VarFlyout
 		{
 			_catPillTr.BeginAnimation(TranslateTransform.YProperty, null);
 			_catPillTr.Y = pillY;
-
-			_subOffsetTr.BeginAnimation(TranslateTransform.YProperty, null);
-			_subOffsetTr.Y = pillY;
 			RefreshSubTokens(idx);
+			_subPop.BeginAnimation(Popup.VerticalOffsetProperty, null);
+			_subPop.VerticalOffset = pillY;
 			return;
 		}
 
-		// Glide active category pill + glide & unfold right expanded hint sub-window
 		int catTok = ++_catAnimTok;
 		double curPillY = _catPillTr.Y;
-		double curSubY = _subOffsetTr.Y;
+		double curSubY = _subPop.VerticalOffset;
 		_catPillTr.BeginAnimation(TranslateTransform.YProperty,
 			new DoubleAnimation(curPillY, pillY, TimeSpan.FromMilliseconds(300)) { EasingFunction = Md3EmphasizedEase.Shared });
 
@@ -680,7 +720,7 @@ internal sealed class VarFlyout
 		var decel = Md3DecelEase.Shared;
 		var subOff = new DoubleAnimation(curSubY, pillY, TimeSpan.FromMilliseconds(320)) { EasingFunction = decel };
 		subOff.Completed += (_, _) => { if (_catAnimTok == catTok && _logicalOpen) Subpx.End(_subBody); };
-		_subOffsetTr.BeginAnimation(TranslateTransform.YProperty, subOff);
+		_subPop.BeginAnimation(Popup.VerticalOffsetProperty, subOff);
 
 		var unfoldDur = TimeSpan.FromMilliseconds(300);
 		_subBody.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.32, 1.0, TimeSpan.FromMilliseconds(260)) { EasingFunction = decel });
@@ -811,7 +851,7 @@ internal sealed class VarFlyout
 	{
 		if (!_logicalOpen) return;
 		if (_anchorElem != null && _anchorElem.IsMouseOver) return;
-		if (_card.IsMouseOver) return;
+		if (IsMouseOverFlyout) return;
 		Hide(animate: App.Inst.Config.AnimUi);
 	}
 
