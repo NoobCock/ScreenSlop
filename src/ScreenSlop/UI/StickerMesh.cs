@@ -11,23 +11,45 @@ using ScreenSlop.Capture;
 
 namespace ScreenSlop.UI;
 
-// 17x17 spring-vortex mesh for toast-to-sticker peel & jelly settle
+// 11x11 elastic membrane physics evaluated via separable bicubic Catmull-Rom onto a 49x49 smooth render mesh
 internal sealed class StickerMesh
 {
-	private const int Div = 16;
-	private const int GridN = Div + 1;
-	private const int VertCount = GridN * GridN;
+	private const int PhysDiv = 10;
+	private const int PhysN = PhysDiv + 1;
+	private const int PhysVerts = PhysN * PhysN;
+
+	private const int RendDiv = 48;
+	private const int RendN = RendDiv + 1;
+	private const int RendVerts = RendN * RendN;
+
+	private readonly struct CubicTap
+	{
+		public readonly int I0, I1, I2, I3;
+		public readonly double W0, W1, W2, W3;
+
+		public CubicTap(int i0, int i1, int i2, int i3, double w0, double w1, double w2, double w3)
+		{
+			I0 = i0; I1 = i1; I2 = i2; I3 = i3;
+			W0 = w0; W1 = w1; W2 = w2; W3 = w3;
+		}
+	}
+
+	private static readonly CubicTap[] Basis = BuildCatmullRomBasis();
 
 	private readonly Canvas _hostCanvas;
 	private readonly Viewport3D _vp;
 	private readonly MeshGeometry3D _mesh;
 	private readonly Point3DCollection _positions;
 
-	private readonly double[] _px = new double[VertCount];
-	private readonly double[] _py = new double[VertCount];
-	private readonly double[] _vx = new double[VertCount];
-	private readonly double[] _vy = new double[VertCount];
-	private readonly double[] _grabDist = new double[VertCount];
+	private readonly double[] _px = new double[PhysVerts];
+	private readonly double[] _py = new double[PhysVerts];
+	private readonly double[] _vx = new double[PhysVerts];
+	private readonly double[] _vy = new double[PhysVerts];
+	private readonly double[] _dx = new double[PhysVerts];
+	private readonly double[] _dy = new double[PhysVerts];
+	private readonly double[] _grabDist = new double[PhysVerts];
+	private readonly double[] _midX = new double[PhysN * RendN];
+	private readonly double[] _midY = new double[PhysN * RendN];
 
 	private Rect _originDip;
 	private Rect _targetDip;
@@ -54,6 +76,40 @@ internal sealed class StickerMesh
 	private Action? _onReverted;
 	private Action? _onFinished;
 
+	private static CubicTap[] BuildCatmullRomBasis()
+	{
+		var taps = new CubicTap[RendN];
+		for (int k = 0; k < RendN; k++)
+		{
+			double s = (k * PhysDiv) / (double) RendDiv;
+			int seg = Math.Min(PhysDiv - 1, (int) Math.Floor(s));
+			double t = s - seg;
+			double t2 = t * t;
+			double t3 = t2 * t;
+
+			double wm1 = 0.5 * (-t + 2.0 * t2 - t3);
+			double w0 = 0.5 * (2.0 - 5.0 * t2 + 3.0 * t3);
+			double w1 = 0.5 * (t + 4.0 * t2 - 3.0 * t3);
+			double w2 = 0.5 * (-t2 + t3);
+
+			if (seg == 0)
+			{
+				// Fold reflected ghost node p[-1] = 2*p[0] - p[1] directly into weights
+				taps[k] = new CubicTap(0, 1, 2, 3, w0 + 2.0 * wm1, w1 - wm1, w2, 0.0);
+			}
+			else if (seg == PhysDiv - 1)
+			{
+				// Fold reflected ghost node p[N] = 2*p[N-1] - p[N-2] directly into weights
+				taps[k] = new CubicTap(PhysN - 4, PhysN - 3, PhysN - 2, PhysN - 1, 0.0, wm1, w0 - w2, w1 + 2.0 * w2);
+			}
+			else
+			{
+				taps[k] = new CubicTap(seg - 1, seg, seg + 1, seg + 2, wm1, w0, w1, w2);
+			}
+		}
+		return taps;
+	}
+
 	public StickerMesh(Canvas hostCanvas, BitmapSource stickerTex, Rect initialCardDip, double uGrab, double vGrab)
 	{
 		_hostCanvas = hostCanvas;
@@ -64,44 +120,59 @@ internal sealed class StickerMesh
 		double hostW = Math.Max(64, hostCanvas.Width);
 		double hostH = Math.Max(64, hostCanvas.Height);
 
-		_positions = new Point3DCollection(VertCount);
-		var uvs = new PointCollection(VertCount);
-		var indices = new Int32Collection(Div * Div * 6);
-
-		for (int r = 0; r < GridN; r++)
+		for (int r = 0; r < PhysN; r++)
 		{
-			double v = r / (double) Div;
-			for (int c = 0; c < GridN; c++)
+			double v = r / (double) PhysDiv;
+			for (int c = 0; c < PhysN; c++)
 			{
-				double u = c / (double) Div;
-				int idx = r * GridN + c;
+				double u = c / (double) PhysDiv;
+				int idx = r * PhysN + c;
+				_px[idx] = initialCardDip.X + u * initialCardDip.Width;
+				_py[idx] = initialCardDip.Y + v * initialCardDip.Height;
+			}
+		}
+		RebuildGrabDist();
 
+		_positions = new Point3DCollection(RendVerts);
+		var uvs = new PointCollection(RendVerts);
+		var indices = new Int32Collection(RendDiv * RendDiv * 6);
+
+		for (int r = 0; r < RendN; r++)
+		{
+			double v = r / (double) RendDiv;
+			for (int c = 0; c < RendN; c++)
+			{
+				double u = c / (double) RendDiv;
 				double x = initialCardDip.X + u * initialCardDip.Width;
 				double y = initialCardDip.Y + v * initialCardDip.Height;
-				_px[idx] = x;
-				_py[idx] = y;
-
-				double du = u - _uGrab;
-				double dv = v - _vGrab;
-				_grabDist[idx] = Math.Sqrt(du * du + dv * dv);
-
-				_positions.Add(new Point3D(x, -y, 0));
+				_positions.Add(new Point3D(x, -y, 0.0));
 				uvs.Add(new Point(u, v));
 			}
 		}
 
-		for (int r = 0; r < Div; r++)
+		for (int r = 0; r < RendDiv; r++)
 		{
-			for (int c = 0; c < Div; c++)
+			for (int c = 0; c < RendDiv; c++)
 			{
-				int i0 = r * GridN + c;
+				int i0 = r * RendN + c;
 				int i1 = i0 + 1;
-				int i2 = i0 + GridN;
+				int i2 = i0 + RendN;
 				int i3 = i2 + 1;
-				indices.Add(i0); indices.Add(i2); indices.Add(i1);
-				indices.Add(i1); indices.Add(i2); indices.Add(i3);
+				if (((r + c) & 1) == 0)
+				{
+					indices.Add(i0); indices.Add(i2); indices.Add(i1);
+					indices.Add(i1); indices.Add(i2); indices.Add(i3);
+				}
+				else
+				{
+					indices.Add(i0); indices.Add(i2); indices.Add(i3);
+					indices.Add(i0); indices.Add(i3); indices.Add(i1);
+				}
 			}
 		}
+
+		uvs.Freeze();
+		indices.Freeze();
 
 		_mesh = new MeshGeometry3D
 		{
@@ -137,6 +208,22 @@ internal sealed class StickerMesh
 		};
 		_vp.Children.Add(new ModelVisual3D { Content = grp });
 		Panel.SetZIndex(_vp, 9999);
+	}
+
+	private void RebuildGrabDist()
+	{
+		for (int r = 0; r < PhysN; r++)
+		{
+			double v = r / (double) PhysDiv;
+			for (int c = 0; c < PhysN; c++)
+			{
+				double u = c / (double) PhysDiv;
+				double du = u - _uGrab;
+				double dv = v - _vGrab;
+				double dSmooth = Math.Sqrt(du * du + dv * dv + 0.04) - 0.2;
+				_grabDist[r * PhysN + c] = Math.Clamp(dSmooth / 0.95, 0.0, 1.0);
+			}
+		}
 	}
 
 	public static BitmapSource BakeCardTexture(BitmapSource screenshot, double exactDipW, double exactDipH, int borderDip, double dpiScale)
@@ -217,7 +304,6 @@ internal sealed class StickerMesh
 	{
 		_leadOffset = new Point(leadDxDip, leadDyDip);
 		double dist = Math.Sqrt(leadDxDip * leadDxDip + leadDyDip * leadDyDip);
-		// Subtle organic breathing scale as sticker peels free from corner
 		_pullScale = 1.0 + 0.14 * Math.Clamp((dist - threshDip * 0.35) / Math.Max(16.0, threshDip * 2.2), 0.0, 1.0);
 	}
 
@@ -259,16 +345,7 @@ internal sealed class StickerMesh
 	{
 		_uGrab = Math.Clamp((grabMeshDip.X - _targetDip.X) / Math.Max(1.0, _targetDip.Width), 0.05, 0.95);
 		_vGrab = Math.Clamp((grabMeshDip.Y - _targetDip.Y) / Math.Max(1.0, _targetDip.Height), 0.05, 0.95);
-		for (int r = 0; r < GridN; r++)
-		{
-			double v = r / (double) Div;
-			for (int c = 0; c < GridN; c++)
-			{
-				double u = c / (double) Div;
-				double du = u - _uGrab, dv = v - _vGrab;
-				_grabDist[r * GridN + c] = Math.Sqrt(du * du + dv * dv);
-			}
-		}
+		RebuildGrabDist();
 		_originDip = new Rect(
 			grabMeshDip.X - _uGrab * _targetDip.Width,
 			grabMeshDip.Y - _vGrab * _targetDip.Height,
@@ -311,14 +388,13 @@ internal sealed class StickerMesh
 
 		if (!_active)
 		{
-			// Triggered via click (no prior drag): inject radial + directional jelly ripple impulse!
 			double cx = _originDip.X + _originDip.Width * 0.5;
 			double cy = _originDip.Y + _originDip.Height * 0.5;
-			for (int i = 0; i < VertCount; i++)
+			for (int i = 0; i < PhysVerts; i++)
 			{
 				double rx = _px[i] - cx;
 				double ry = _py[i] - cy;
-				double wave = 1.0 - Math.Clamp(_grabDist[i], 0.0, 1.0) * 0.55;
+				double wave = 1.0 - _grabDist[i] * 0.55;
 				_vx[i] = (rx * 2.6 + clickImpulse.X * 190.0 * wave) * _jelly;
 				_vy[i] = (ry * 2.6 + clickImpulse.Y * 190.0 * wave) * _jelly;
 			}
@@ -334,7 +410,7 @@ internal sealed class StickerMesh
 	{
 		double minX = double.MaxValue, minY = double.MaxValue;
 		double maxX = double.MinValue, maxY = double.MinValue;
-		for (int i = 0; i < VertCount; i++)
+		for (int i = 0; i < PhysVerts; i++)
 		{
 			double x = _px[i], y = _py[i];
 			if (x < minX) minX = x;
@@ -353,16 +429,7 @@ internal sealed class StickerMesh
 		vGrab = Math.Clamp((grabRootDip.Y - cur.Y) / Math.Max(1.0, cur.Height), 0.05, 0.95);
 		_uGrab = uGrab;
 		_vGrab = vGrab;
-		for (int r = 0; r < GridN; r++)
-		{
-			double v = r / (double) Div;
-			for (int c = 0; c < GridN; c++)
-			{
-				double u = c / (double) Div;
-				double du = u - _uGrab, dv = v - _vGrab;
-				_grabDist[r * GridN + c] = Math.Sqrt(du * du + dv * dv);
-			}
-		}
+		RebuildGrabDist();
 		_leadOffset = default;
 		_prevLeadOffset = default;
 		_leadVel = default;
@@ -418,10 +485,9 @@ internal sealed class StickerMesh
 		double dt = (now - _lastTicks) / (double) Stopwatch.Frequency;
 		_lastTicks = now;
 		if (dt <= 0.0) return;
-		if (dt > 0.032) dt = 0.032; // clamp huge frame hitch so springs never explode
+		if (dt > 0.032) dt = 0.032;
 		_phaseElapsed += dt;
 
-		// Sub-step at <= 4ms for unconditionally stable high-stiffness spring integration across 60Hz..360Hz displays
 		int steps = Math.Max(1, (int) Math.Ceiling(dt / 0.004));
 		double h = dt / steps;
 
@@ -473,7 +539,6 @@ internal sealed class StickerMesh
 
 			if (_phase == 1 && _cloakedSticker != null)
 			{
-				// Stage real sticker window first and keep mesh on screen for 2 MIL render frames so cross-HWND swap never blinks blank
 				_cloakedSticker.RevealFromCloak(fadeShadow: true);
 				_cloakedSticker = null;
 				_phase = 3;
@@ -504,39 +569,36 @@ internal sealed class StickerMesh
 		double perpX = -dirY;
 		double perpY = dirX;
 
-		// Swirl & streamline necking intensity scales smoothly with live drag speed + pull distance
 		double pullDist = Math.Sqrt(_leadOffset.X * _leadOffset.X + _leadOffset.Y * _leadOffset.Y);
 		double velFactor = Math.Clamp(spd / 1400.0, 0.0, 1.0);
 		double distFactor = Math.Clamp(pullDist / 140.0, 0.0, 1.0);
 
-		// Signed angular vortex curl from lateral offset of grab point + horizontal sweep velocity
 		double absJ = Math.Abs(_jelly);
 		double swirlBase = Math.Clamp((_leadVel.X * 0.00032) + ((_uGrab - 0.5) * distFactor * 0.36), -0.42, 0.42) * _jelly;
-		double pinchStrength = 0.24 * Math.Max(velFactor, distFactor * 0.65) * _jelly;
+		double rawPinch = 0.24 * Math.Max(velFactor, distFactor * 0.65) * _jelly;
+		double pinchStrength = rawPinch >= 0.0 ? 0.72 * Math.Tanh(rawPinch / 0.72) : rawPinch;
 		double lagJ = Math.Min(absJ, 1.42);
 		double wobJ = Math.Min(absJ, 1.85);
 		double extraWhip = _jelly > 1.0 ? (_jelly - 1.0) * 0.045 : (_jelly < 0.0 ? _jelly * 0.055 : 0.0);
 
-		for (int r = 0; r < GridN; r++)
+		for (int r = 0; r < PhysN; r++)
 		{
-			double v = r / (double) Div;
-			for (int c = 0; c < GridN; c++)
+			double v = r / (double) PhysDiv;
+			for (int c = 0; c < PhysN; c++)
 			{
-				double u = c / (double) Div;
-				int idx = r * GridN + c;
+				double u = c / (double) PhysDiv;
+				int idx = r * PhysN + c;
 
 				double relX = (u - _uGrab) * baseW;
 				double relY = (v - _vGrab) * baseH;
-				double dNorm = Math.Clamp(_grabDist[idx] / 1.25, 0.0, 1.0);
+				double dNorm = _grabDist[idx];
 
-				// Vortex swirl curl increases non-linearly toward trailing edges
 				double theta = swirlBase * dNorm * (0.6 + 0.4 * dNorm);
 				double cosT = Math.Cos(theta);
 				double sinT = Math.Sin(theta);
 				double rx = relX * cosT - relY * sinT;
 				double ry = relX * sinT + relY * cosT;
 
-				// Streamline peel necking: positive narrows toward pull axis, negative flares outward
 				double lat = rx * perpX + ry * perpY;
 				double pinch = lat * pinchStrength * dNorm;
 				rx -= perpX * pinch;
@@ -546,14 +608,35 @@ internal sealed class StickerMesh
 				double tx = grabScreenX + rx - Math.Clamp(_leadVel.X * whipScale, -24000.0, 24000.0);
 				double ty = grabScreenY + ry - Math.Clamp(_leadVel.Y * whipScale, -24000.0, 24000.0);
 
-				// Grab point tracks finger crisply; trailing corners lag & wobble (capped below instability so huge custom values stay finite)
-				double omega = Math.Max(4.5, 54.0 - 35.0 * lagJ * Math.Pow(dNorm, 0.75));
+				_dx[idx] = _px[idx] - tx;
+				_dy[idx] = _py[idx] - ty;
+			}
+		}
+
+		const double kMem = 150.0;
+		for (int r = 0; r < PhysN; r++)
+		{
+			for (int c = 0; c < PhysN; c++)
+			{
+				int idx = r * PhysN + c;
+				double dNorm = _grabDist[idx];
+
+				double sumX = 0.0, sumY = 0.0;
+				int nb = 0;
+				if (c > 0) { sumX += _dx[idx - 1]; sumY += _dy[idx - 1]; nb++; }
+				if (c < PhysDiv) { sumX += _dx[idx + 1]; sumY += _dy[idx + 1]; nb++; }
+				if (r > 0) { sumX += _dx[idx - PhysN]; sumY += _dy[idx - PhysN]; nb++; }
+				if (r < PhysDiv) { sumX += _dx[idx + PhysN]; sumY += _dy[idx + PhysN]; nb++; }
+				double lapX = (sumX / nb) - _dx[idx];
+				double lapY = (sumY / nb) - _dy[idx];
+
+				double omega = Math.Max(4.5, 54.0 - 35.0 * lagJ * dNorm);
 				double zeta = Math.Max(0.03, 0.86 - 0.44 * wobJ * dNorm);
 				double k = omega * omega;
 				double damp = 2.0 * zeta * omega;
 
-				double ax = k * (tx - _px[idx]) - damp * _vx[idx];
-				double ay = k * (ty - _py[idx]) - damp * _vy[idx];
+				double ax = -k * _dx[idx] + kMem * lapX - damp * _vx[idx];
+				double ay = -k * _dy[idx] + kMem * lapY - damp * _vy[idx];
 
 				_vx[idx] += ax * h;
 				_vy[idx] += ay * h;
@@ -563,7 +646,6 @@ internal sealed class StickerMesh
 		}
 	}
 
-	// 0% -> critically damped, 100% -> stock zeta, >100% / <0% -> progressively bouncier while staying positive
 	private double Bounce(double z)
 	{
 		double a = Math.Abs(_jelly);
@@ -576,37 +658,50 @@ internal sealed class StickerMesh
 		maxSpd = 0.0;
 		bool toSticker = _phase == 1;
 		double dispJ = Math.Clamp(_jelly, -2.0, 2.0);
+		double zeta = Bounce(toSticker ? 0.36 : 0.62);
 
-		for (int r = 0; r < GridN; r++)
+		for (int r = 0; r < PhysN; r++)
 		{
-			double v = r / (double) Div;
-			for (int c = 0; c < GridN; c++)
+			double v = r / (double) PhysDiv;
+			for (int c = 0; c < PhysN; c++)
 			{
-				double u = c / (double) Div;
-				int idx = r * GridN + c;
+				double u = c / (double) PhysDiv;
+				int idx = r * PhysN + c;
+				_dx[idx] = _px[idx] - (_targetDip.X + u * _targetDip.Width);
+				_dy[idx] = _py[idx] - (_targetDip.Y + v * _targetDip.Height);
+			}
+		}
 
-				double tx = _targetDip.X + u * _targetDip.Width;
-				double ty = _targetDip.Y + v * _targetDip.Height;
+		const double kMem = 110.0;
+		for (int r = 0; r < PhysN; r++)
+		{
+			for (int c = 0; c < PhysN; c++)
+			{
+				int idx = r * PhysN + c;
+				double dNorm = _grabDist[idx];
 
-				double dNorm = Math.Clamp(_grabDist[idx] / 1.25, 0.0, 1.0);
-				// Traveling wave dispersion: positive lags outer corners, negative whips outer corners in first
+				double sumX = 0.0, sumY = 0.0;
+				int nb = 0;
+				if (c > 0) { sumX += _dx[idx - 1]; sumY += _dy[idx - 1]; nb++; }
+				if (c < PhysDiv) { sumX += _dx[idx + 1]; sumY += _dy[idx + 1]; nb++; }
+				if (r > 0) { sumX += _dx[idx - PhysN]; sumY += _dy[idx - PhysN]; nb++; }
+				if (r < PhysDiv) { sumX += _dx[idx + PhysN]; sumY += _dy[idx + PhysN]; nb++; }
+				double lapX = (sumX / nb) - _dx[idx];
+				double lapY = (sumY / nb) - _dy[idx];
+
 				double omega = toSticker ? Math.Clamp(30.0 - 9.5 * dispJ * dNorm, 8.0, 62.0) : Math.Clamp(36.0 - 8.0 * dispJ * dNorm, 10.0, 62.0);
-				double zeta = Bounce(toSticker ? 0.36 : 0.62);
 				double k = omega * omega;
 				double damp = 2.0 * zeta * omega;
 
-				double errX = tx - _px[idx];
-				double errY = ty - _py[idx];
-
-				double ax = k * errX - damp * _vx[idx];
-				double ay = k * errY - damp * _vy[idx];
+				double ax = -k * _dx[idx] + kMem * lapX - damp * _vx[idx];
+				double ay = -k * _dy[idx] + kMem * lapY - damp * _vy[idx];
 
 				_vx[idx] += ax * h;
 				_vy[idx] += ay * h;
 				_px[idx] += _vx[idx] * h;
 				_py[idx] += _vy[idx] * h;
 
-				double absErr = Math.Abs(errX) + Math.Abs(errY);
+				double absErr = Math.Abs(_dx[idx]) + Math.Abs(_dy[idx]);
 				if (absErr > maxErr) maxErr = absErr;
 				double spd = Math.Abs(_vx[idx]) + Math.Abs(_vy[idx]);
 				if (spd > maxSpd) maxSpd = spd;
@@ -616,13 +711,13 @@ internal sealed class StickerMesh
 
 	private void SnapVerticesToRect(Rect rc)
 	{
-		for (int r = 0; r < GridN; r++)
+		for (int r = 0; r < PhysN; r++)
 		{
-			double v = r / (double) Div;
-			for (int c = 0; c < GridN; c++)
+			double v = r / (double) PhysDiv;
+			for (int c = 0; c < PhysN; c++)
 			{
-				double u = c / (double) Div;
-				int idx = r * GridN + c;
+				double u = c / (double) PhysDiv;
+				int idx = r * PhysN + c;
 				_px[idx] = rc.X + u * rc.Width;
 				_py[idx] = rc.Y + v * rc.Height;
 				_vx[idx] = 0;
@@ -633,11 +728,36 @@ internal sealed class StickerMesh
 
 	private void FlushPositions()
 	{
-		for (int i = 0; i < VertCount; i++)
+		// Pass 1: horizontal Catmull-Rom interpolation (11 -> 49 columns per physics row)
+		for (int r = 0; r < PhysN; r++)
 		{
-			double x = double.IsFinite(_px[i]) ? _px[i] : _targetDip.X;
-			double y = double.IsFinite(_py[i]) ? _py[i] : _targetDip.Y;
-			_positions[i] = new Point3D(x, -y, 0.0);
+			int rowBase = r * PhysN;
+			int midBase = r * RendN;
+			for (int c = 0; c < RendN; c++)
+			{
+				ref readonly var b = ref Basis[c];
+				int i0 = rowBase + b.I0, i1 = rowBase + b.I1, i2 = rowBase + b.I2, i3 = rowBase + b.I3;
+				_midX[midBase + c] = b.W0 * _px[i0] + b.W1 * _px[i1] + b.W2 * _px[i2] + b.W3 * _px[i3];
+				_midY[midBase + c] = b.W0 * _py[i0] + b.W1 * _py[i1] + b.W2 * _py[i2] + b.W3 * _py[i3];
+			}
 		}
+
+		// Pass 2: vertical Catmull-Rom interpolation (11 -> 49 rows) with single detached mesh upload
+		_mesh.Positions = null;
+		for (int r = 0; r < RendN; r++)
+		{
+			ref readonly var b = ref Basis[r];
+			int r0 = b.I0 * RendN, r1 = b.I1 * RendN, r2 = b.I2 * RendN, r3 = b.I3 * RendN;
+			int outBase = r * RendN;
+			for (int c = 0; c < RendN; c++)
+			{
+				double x = b.W0 * _midX[r0 + c] + b.W1 * _midX[r1 + c] + b.W2 * _midX[r2 + c] + b.W3 * _midX[r3 + c];
+				double y = b.W0 * _midY[r0 + c] + b.W1 * _midY[r1 + c] + b.W2 * _midY[r2 + c] + b.W3 * _midY[r3 + c];
+				if (!double.IsFinite(x)) x = _targetDip.X;
+				if (!double.IsFinite(y)) y = _targetDip.Y;
+				_positions[outBase + c] = new Point3D(x, -y, 0.0);
+			}
+		}
+		_mesh.Positions = _positions;
 	}
 }
