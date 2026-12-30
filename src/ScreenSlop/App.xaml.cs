@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls.Primitives;
@@ -118,6 +119,17 @@ public partial class App : Application
 			Dispatcher.BeginInvoke(ShowMain);
 			handled = true;
 			return IntPtr.Zero;
+		}
+
+		if (Program.SetupExitMsg != 0 && msg == Program.SetupExitMsg)
+		{
+			handled = true;
+			if (!Mutex.TryOpenExisting(@"Local\ScreenSlop_Setup", out var setup)) return 0;
+			setup.Dispose();
+			if (Exiting) return 1;
+			if (CaptureBusy && wParam == 0) return 2;
+			Dispatcher.BeginInvoke(DispatcherPriority.Send, RealExit);
+			return 1;
 		}
 
 		if (msg == Win32.WM_DISPLAYCHANGE)

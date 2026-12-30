@@ -34,6 +34,12 @@ Name: "zh"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"
 [CustomMessages]
 en.CloseApp=Exit ScreenSlop from the system tray, then try again.
 zh.CloseApp=请先从系统托盘退出 ScreenSlop，然后重试。
+en.ExitFailed=Setup could not close ScreenSlop. Exit ScreenSlop and retry.
+zh.ExitFailed=安装程序无法关闭 ScreenSlop。请退出 ScreenSlop 后重试。
+en.CaptureBusy=ScreenSlop is still working on a capture. Finish it and retry.
+zh.CaptureBusy=ScreenSlop 正在处理截图。请处理完后重试。
+en.DiscardCapture=Continuing will close ScreenSlop and discard any unsaved captures. Continue installing?
+zh.DiscardCapture=继续安装将关闭 ScreenSlop，未保存的截图会丢失。是否继续？
 en.Newer=This folder contains a newer version of ScreenSlop. Choose another folder or use a newer installer.
 zh.Newer=该文件夹中已有更高版本的 ScreenSlop。请选择其他目录或使用新版安装包。
 en.ReadOnly=Choose a writable folder so ScreenSlop can save its settings.
@@ -65,8 +71,31 @@ Filename: "{app}\ScreenSlop.exe"; Parameters: "--show"; Description: "{cm:StartA
 Filename: "{app}\ScreenSlop.exe"; Parameters: "--show"; Flags: nowait; Check: Updating
 
 [Code]
+const
+	AppInstance = 'Local\ScreenSlop_Mtx';
+	ProcessAccess = $101001; // Synchronize, query image, terminate
+	AbortIfHung = 2;
+	Exiting = 1;
+	CaptureBusy = 2;
+
 var
 	DownloadPage: TDownloadWizardPage;
+
+function GetWindowThreadProcessId(Wnd: HWND; var Pid: Cardinal): Cardinal;
+	external 'GetWindowThreadProcessId@user32.dll stdcall';
+function OpenProcess(Access: Cardinal; Inherit: Boolean; Pid: Cardinal): THandle;
+	external 'OpenProcess@kernel32.dll stdcall';
+function QueryFullProcessImageName(Process: THandle; Flags: Cardinal; Path: String; var Size: Cardinal): Boolean;
+	external 'QueryFullProcessImageNameW@kernel32.dll stdcall';
+function SendMessageTimeout(Wnd: HWND; Msg: Cardinal; Param: WPARAM; Data: LPARAM;
+	Flags, Timeout: Cardinal; var Reply: LRESULT): LRESULT;
+	external 'SendMessageTimeoutW@user32.dll stdcall';
+function WaitForSingleObject(Handle: THandle; Timeout: Cardinal): Cardinal;
+	external 'WaitForSingleObject@kernel32.dll stdcall';
+function TerminateProcess(Process: THandle; Code: Cardinal): Boolean;
+	external 'TerminateProcess@kernel32.dll stdcall';
+function CloseHandle(Handle: THandle): Boolean;
+	external 'CloseHandle@kernel32.dll stdcall';
 
 function Portable: Boolean;
 begin
@@ -123,20 +152,66 @@ begin
 	end;
 end;
 
+function CloseScreenSlop: String;
+var
+	Wnd: HWND;
+	Process: THandle;
+	Pid, Size, Msg, Timeout: Cardinal;
+	Path: String;
+	Reply: LRESULT;
+	I: Integer;
+begin
+	Result := '';
+	// The mutex also covers startup and shutdown, when the message window may not exist.
+	for I := 1 to 50 do
+	begin
+		if not CheckForMutexes(AppInstance) then Exit;
+		Wnd := FindWindowByWindowName('ScreenSlopMsgHost');
+		if Wnd <> 0 then Break;
+		Sleep(100);
+	end;
+	Result := CustomMessage('ExitFailed');
+	if (Wnd = 0) or (GetWindowThreadProcessId(Wnd, Pid) = 0) then Exit;
+	Process := OpenProcess(ProcessAccess, False, Pid);
+	if Process = 0 then Exit;
+	try
+		Size := 32768;
+		SetLength(Path, Size);
+		if not QueryFullProcessImageName(Process, 0, Path, Size) then Exit;
+		SetLength(Path, Size);
+		if CompareText(ExtractFileName(Path), 'ScreenSlop.exe') <> 0 then Exit;
+
+		Msg := RegisterWindowMessage('ScreenSlop_ExitForSetup');
+		Reply := 0;
+		if Msg <> 0 then SendMessageTimeout(Wnd, Msg, 0, 0, AbortIfHung, 2000, Reply);
+		if Reply = CaptureBusy then
+		begin
+			Result := CustomMessage('CaptureBusy');
+			if WizardSilent or (SuppressibleMsgBox(CustomMessage('DiscardCapture'), mbConfirmation,
+				MB_YESNO or MB_DEFBUTTON2, IDNO) <> IDYES) then Exit;
+			Result := CustomMessage('ExitFailed');
+			SendMessageTimeout(Wnd, Msg, 1, 0, AbortIfHung, 2000, Reply);
+		end;
+		// Older builds do not implement the exit message. Never kill by image name.
+		Timeout := 0;
+		if Reply = Exiting then Timeout := 6000;
+		if WaitForSingleObject(Process, Timeout) <> 0 then
+		begin
+			Log('Stopping ScreenSlop: ' + Path);
+			TerminateProcess(Process, 1);
+			if WaitForSingleObject(Process, 5000) <> 0 then Exit;
+		end;
+		Result := '';
+	finally
+		CloseHandle(Process);
+	end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
 	Dir, Probe: String;
 	Existing, Incoming: Int64;
-	I: Integer;
 begin
-	Result := CustomMessage('CloseApp');
-	if Updating then
-		for I := 1 to 150 do
-		begin
-			if not CheckForMutexes('Local\ScreenSlop_Mtx') then Break;
-			Sleep(100);
-		end;
-	if CheckForMutexes('Local\ScreenSlop_Mtx') then Exit;
 	Dir := ExpandConstant('{app}');
 	Result := CustomMessage('Newer');
 	if GetPackedVersion(AddBackslash(Dir) + 'ScreenSlop.exe', Existing) and
@@ -153,12 +228,14 @@ begin
 		Result := CustomMessage('RuntimeFail');
 		if not InstallDesktopRuntime then Exit;
 	end;
-	Result := '';
+	Result := CloseScreenSlop;
+	if not CheckForMutexes(AppInstance) then Result := ''
+	else if Result = '' then Result := CustomMessage('ExitFailed');
 end;
 
 function InitializeUninstall: Boolean;
 begin
-	Result := not CheckForMutexes('Local\ScreenSlop_Mtx');
+	Result := not CheckForMutexes(AppInstance);
 	if not Result then
 		SuppressibleMsgBox(CustomMessage('CloseApp'), mbError, MB_OK, IDOK);
 end;

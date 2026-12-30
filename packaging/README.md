@@ -31,6 +31,8 @@ git push origin v1.2.3
 
 程序启动 20 秒后检查一次，之后每 24 小时检查一次。用户可在“常规”关闭自动检查或手动检查。更新源为 [最新正式版的 update.json](https://github.com/NoobCock/ScreenSlop/releases/latest/download/update.json)。
 
-用户确认后，程序按标签下载对应安装包，校验大小、SHA-256 和文件版本，再交给 Inno Setup 原地更新并重启。便携版使用同一个安装包的便携模式，不创建快捷方式或卸载项。手动覆盖前请从托盘退出程序。
+用户确认后，程序按标签下载对应安装包，校验大小、SHA-256 和文件版本，再交给 Inno Setup 原地更新并重启。便携版使用同一个安装包的便携模式，不创建快捷方式或卸载项。
+
+手动安装时，安装程序会自动关闭当前会话中的 ScreenSlop。旧版无法报告截图编辑状态，会被直接结束，升级前请先保存正在编辑的截图。
 
 配置在 `ScreenSlop.exe` 旁边的 `config.json`。首次启动时若本地没有配置，会读取旧版 `%APPDATA%\ScreenSlop\config.json`。移动目录时带上本地配置。卸载时保留配置。

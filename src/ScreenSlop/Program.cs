@@ -9,6 +9,7 @@ namespace ScreenSlop;
 internal static class Program
 {
 	public static int WakeMsg;
+	public static int SetupExitMsg;
 	public static string[] CmdArgs = Array.Empty<string>();
 	private static Mutex? _mtx;
 
@@ -17,6 +18,7 @@ internal static class Program
 	{
 		CmdArgs = args;
 		WakeMsg = Win32.RegisterWindowMessage("ScreenSlop_WakeUp");
+		SetupExitMsg = Win32.RegisterWindowMessage("ScreenSlop_ExitForSetup");
 		_mtx = new Mutex(true, @"Local\ScreenSlop_Mtx", out bool fresh);
 		if (!fresh)
 		{
