@@ -297,6 +297,72 @@ internal static unsafe class Codec
 		}
 	}
 
+	public static byte[] EncodeAvifHdr10(RawBuf hdrRaw, int w, int h, int hdrStride, int quality)
+		=> EncodeAvifHdr10(hdrRaw.Ptr, w, h, hdrStride, quality);
+
+	public static byte[] EncodeAvifHdr10(byte* fp16, int w, int h, int fp16Stride, int quality)
+	{
+		int q = Math.Clamp(quality, 1, 100);
+		bool lossless = q >= 100;
+		int yuvFmt = (lossless || q >= 90) ? 1 /* YUV444 */ : 3 /* YUV420 */;
+		int threads = Math.Clamp(Environment.ProcessorCount, 1, 8);
+
+		int rgbStride = w * 6;
+		ushort* rgb10 = (ushort*) NativeMemory.Alloc((nuint) ((long) h * rgbStride));
+		AvifImage* img = null;
+		AvifEncoderNative* enc = null;
+		AvifRWData output = default;
+		try
+		{
+			HdrColor.Fp16ToPq10Rgb(fp16, w, h, fp16Stride, rgb10, out ushort maxCll, out ushort maxPall);
+
+			img = avifImageCreate((uint) w, (uint) h, 10, yuvFmt);
+			if (img == null) throw new InvalidOperationException("avifImageCreate(10) failed");
+
+			img->YuvRange = 1; // FULL
+			img->ColorPrimaries = 9; // BT.2020
+			img->TransferCharacteristics = 16; // SMPTE ST 2084 (PQ)
+			img->MatrixCoefficients = (ushort) (lossless ? 0 /* Identity GBR */ : 9 /* BT.2020 NCL */);
+			img->MaxCll = maxCll;
+			img->MaxPall = maxPall;
+
+			AvifRgbImage rgb = default;
+			avifRGBImageSetDefaults(&rgb, img);
+			rgb.Depth = 10;
+			rgb.Format = 0; // AVIF_RGB_FORMAT_RGB
+			rgb.IgnoreAlpha = 1;
+			rgb.IsFloat = 0;
+			rgb.MaxThreads = threads;
+			rgb.Pixels = (byte*) rgb10;
+			rgb.RowBytes = (uint) rgbStride;
+
+			int rc = avifImageRGBToYUV(img, &rgb);
+			if (rc != 0) throw new InvalidOperationException($"avifImageRGBToYUV(10) failed ({rc})");
+
+			enc = avifEncoderCreate();
+			if (enc == null) throw new InvalidOperationException("avifEncoderCreate failed");
+			enc->MaxThreads = threads;
+			enc->Speed = 8;
+			enc->Quality = lossless ? 100 : q;
+			enc->QualityAlpha = 100;
+			enc->AutoTiling = 1;
+
+			rc = avifEncoderWrite(enc, img, &output);
+			if (rc != 0) throw new InvalidOperationException($"avifEncoderWrite(10) failed ({rc})");
+
+			byte[] res = new byte[(int) output.Size];
+			Marshal.Copy((IntPtr) output.Data, res, 0, res.Length);
+			return res;
+		}
+		finally
+		{
+			avifRWDataFree(&output);
+			if (enc != null) avifEncoderDestroy(enc);
+			if (img != null) avifImageDestroy(img);
+			NativeMemory.Free(rgb10);
+		}
+	}
+
 	// --- Direct avif.dll (libavif 1.4.2 + libaom v3.14.1, 4.5 MB, zero JXL/LCMS2 bloat) ---
 	private static byte[] EncodeAvif(byte* bgra, int w, int h, int stride, int quality)
 	{

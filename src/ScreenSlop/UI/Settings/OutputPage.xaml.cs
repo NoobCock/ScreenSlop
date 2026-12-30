@@ -15,6 +15,7 @@ namespace ScreenSlop.UI.Settings;
 public partial class OutputPage : SettingsPage
 {
 	private static readonly int[] QualitySnaps = [1, 10, 20, 30, 40, 50, 60, 70, 75, 80, 85, 90, 95, 100];
+	private bool _syncingFormat;
 	private bool _syncingQuality;
 	private bool _syncingSfx;
 	private VarFlyout _varFlyout = null!;
@@ -76,6 +77,15 @@ public partial class OutputPage : SettingsPage
 
 	internal void HideVariables() => _varFlyout.Hide(animate: false);
 
+	internal void SyncImgFormatFromConfig()
+	{
+		_syncingFormat = true;
+		CmbImgFormat.SelectedIndex = Math.Clamp(App.Inst.Config.ImgFormat, 0, 4);
+		_syncingFormat = false;
+		SyncImgFormatSubUi();
+		RefreshPathPreview();
+	}
+
 	private void WireEvents()
 	{
 		SwEdit.Click += (_, _) => SaveUi(c => c.EditAfterSelect = SwEdit.IsChecked == true);
@@ -84,7 +94,16 @@ public partial class OutputPage : SettingsPage
 
 		CmbImgFormat.SelectionChanged += (_, _) =>
 		{
-			SaveUi(c => c.ImgFormat = Math.Clamp(CmbImgFormat.SelectedIndex, 0, 4));
+			if (_syncingFormat) return;
+			int fmt = Math.Clamp(CmbImgFormat.SelectedIndex, 0, 4);
+			bool revertHdr = fmt != 3 && App.Inst.Config.HdrMode != 0;
+			SaveUi(c =>
+			{
+				c.ImgFormat = fmt;
+				if (fmt != 3) c.HdrMode = 0;
+			});
+			if (revertHdr)
+				Owner.SyncHdrModeFromConfig();
 			SyncImgFormatSubUi();
 			RefreshPathPreview();
 		};

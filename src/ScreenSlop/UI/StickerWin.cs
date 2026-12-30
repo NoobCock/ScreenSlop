@@ -51,6 +51,9 @@ internal sealed partial class StickerWin
 	private bool _hasCachedWork;
 
 	private readonly BitmapSource _bmp;
+	private RawBuf? _hdrRaw;
+	private readonly int _hdrStride;
+	private readonly float _hdrSdrWhite;
 	private readonly int _imgPxW, _imgPxH;
 	private readonly NameFmt.CaptureMeta? _meta;
 
@@ -89,9 +92,12 @@ internal sealed partial class StickerWin
 	private bool _rightArmed;
 	private Win32.POINT _rightDownScreenPt;
 
-	private StickerWin(BitmapSource bmp, NameFmt.CaptureMeta? meta)
+	private StickerWin(BitmapSource bmp, NameFmt.CaptureMeta? meta, RawBuf? hdrRaw = null, int hdrStride = 0, float hdrSdrWhite = 1.0f)
 	{
 		_bmp = bmp;
+		_hdrRaw = hdrRaw?.AddRef();
+		_hdrStride = _hdrRaw != null ? hdrStride : 0;
+		_hdrSdrWhite = hdrSdrWhite > 0.0f ? hdrSdrWhite : 1.0f;
 		_imgPxW = Math.Max(1, bmp.PixelWidth);
 		_imgPxH = Math.Max(1, bmp.PixelHeight);
 		_meta = meta;
@@ -191,12 +197,15 @@ internal sealed partial class StickerWin
 		double targetScale,
 		PxRect targetCardGlobalPx,
 		double monScale,
-		NameFmt.CaptureMeta? meta = null)
+		NameFmt.CaptureMeta? meta = null,
+		RawBuf? hdrRaw = null,
+		int hdrStride = 0,
+		float hdrSdrWhite = 1.0f)
 	{
 		_ = monScale;
 		if (!bmp.IsFrozen && bmp.CanFreeze) bmp.Freeze();
 
-		var win = new StickerWin(bmp, meta)
+		var win = new StickerWin(bmp, meta, hdrRaw, hdrStride, hdrSdrWhite)
 		{
 			_scale = Math.Clamp(targetScale, MinZoom, MaxZoom),
 			_cardPxX = targetCardGlobalPx.X,
@@ -295,12 +304,15 @@ internal sealed partial class StickerWin
 		PxRect startGlobalPx,
 		Vector pullVec = default,
 		bool fromToast = false,
-		NameFmt.CaptureMeta? meta = null)
+		NameFmt.CaptureMeta? meta = null,
+		RawBuf? hdrRaw = null,
+		int hdrStride = 0,
+		float hdrSdrWhite = 1.0f)
 	{
 		if (bmp == null || bmp.PixelWidth < 1 || bmp.PixelHeight < 1) return;
 		if (!bmp.IsFrozen && bmp.CanFreeze) bmp.Freeze();
 
-		var win = new StickerWin(bmp, meta);
+		var win = new StickerWin(bmp, meta, hdrRaw, hdrStride, hdrSdrWhite);
 		Active.Add(win);
 		win.PresentDirectWithWobble(startGlobalPx, pullVec, fromToast);
 	}
@@ -1031,6 +1043,8 @@ internal sealed partial class StickerWin
 		CloseContextMenu();
 		Active.Remove(this);
 		_imgElem.Source = null;
+		_hdrRaw?.Dispose();
+		_hdrRaw = null;
 		_host?.DetachItem(this);
 	}
 }

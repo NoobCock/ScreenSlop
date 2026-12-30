@@ -125,7 +125,10 @@ public partial class ScrollEditWin : Window
 		Task<string>? saveTask = null,
 		PxRect launchFromGlobalPx = default,
 		bool fromWhiteRim = false,
-		Action? onFirstFrame = null)
+		Action? onFirstFrame = null,
+		RawBuf? hdrRaw = null,
+		int hdrStride = 0,
+		float hdrSdrWhite = 1.0f)
 	{
 		w = Math.Max(1, w);
 		h = Math.Max(1, h);
@@ -135,18 +138,23 @@ public partial class ScrollEditWin : Window
 		if (hMon != IntPtr.Zero && Win32.GetDpiForMonitor(hMon, Win32.MDT_EFFECTIVE_DPI, out uint dx, out _) == 0 && dx > 0)
 			sc = dx / 96.0;
 
-		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon);
+		var ownedHdr = hdrRaw?.AddRef();
+		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon,
+			ownedHdr: ownedHdr, hdrStride: hdrStride, hdrSdrWhite: hdrSdrWhite);
 		Open(shot, hMon, savedPath, saveTask, launchFromGlobalPx, fromWhiteRim, onFirstFrame);
 	}
 
-	public static unsafe void OpenFromBitmap(
+	internal static unsafe void OpenFromBitmap(
 		BitmapSource bmp,
 		PxRect globalRc,
 		string? savedPath = null,
 		Task<string>? saveTask = null,
 		PxRect launchFromGlobalPx = default,
 		bool fromWhiteRim = false,
-		Action? onFirstFrame = null)
+		Action? onFirstFrame = null,
+		RawBuf? hdrRaw = null,
+		int hdrStride = 0,
+		float hdrSdrWhite = 1.0f)
 	{
 		int w = Math.Max(1, bmp.PixelWidth);
 		int h = Math.Max(1, bmp.PixelHeight);
@@ -163,7 +171,9 @@ public partial class ScrollEditWin : Window
 
 		using var raw = RawBuf.Rent(h * stride);
 		src.CopyPixels(Int32Rect.Empty, raw.Handle, raw.Length, stride);
-		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon);
+		var ownedHdr = hdrRaw?.AddRef();
+		var shot = Shot.FromStandalonePtr(raw.Ptr, w, h, stride, globalRc.X, globalRc.Y, sc, hMon,
+			ownedHdr: ownedHdr, hdrStride: hdrStride, hdrSdrWhite: hdrSdrWhite);
 		Open(shot, hMon, savedPath, saveTask, launchFromGlobalPx, fromWhiteRim, onFirstFrame);
 	}
 

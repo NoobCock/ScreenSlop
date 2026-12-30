@@ -35,6 +35,7 @@ public sealed class AppConfig
 	public bool FullAllMonitors { get; set; } = false;
 	public bool ExcludeSelf { get; set; } = true;
 	public bool CaptureCursor { get; set; } = true;
+	public int HdrMode { get; set; } = 0; // 0=Auto ToneMapping, 1=Save HDR Pixels (AVIF PQ10)
 	public bool DisableHotkeysInExclusiveFullscreen { get; set; } = true;
 	public int DelaySec { get; set; } = 0;
 
@@ -47,6 +48,8 @@ public sealed class AppConfig
 	// 0=PNG, 1=JPG, 2=WebP, 3=AVIF, 4=BMP
 	public int ImgFormat { get; set; } = 0;
 	public int ImgQuality { get; set; } = 90;
+
+	public bool UseHdrSave => HdrMode == 1 && ImgFormat == 3;
 
 	public string DefaultExt => ImgFormat switch
 	{
@@ -217,6 +220,12 @@ public sealed class AppConfig
 					c.StickerBorderSize = Math.Clamp(c.StickerBorderSize, 0, 16);
 					c.SfxShutterVol = Math.Clamp(c.SfxShutterVol, 0, 100);
 					c.SfxDoneVol = Math.Clamp(c.SfxDoneVol, 0, 100);
+					int normHdr = c.ImgFormat == 3 ? Math.Clamp(c.HdrMode, 0, 1) : 0;
+					if (normHdr != c.HdrMode)
+					{
+						c.HdrMode = normHdr;
+						dirty = true;
+					}
 					if (dirty)
 						c.Save();
 					return c;

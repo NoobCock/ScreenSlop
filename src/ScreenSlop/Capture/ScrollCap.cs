@@ -29,20 +29,41 @@ internal static class ScrollCap
 	private static Win32.LowLevelProc? _mouseProcDel;
 	private static Win32.LowLevelProc? _keyProcDel;
 
-	internal readonly record struct Result(byte[] Bgra, int W, int H, PxRect PreviewGlobalRc);
+	internal readonly record struct Result(
+		byte[] Bgra, int W, int H, PxRect PreviewGlobalRc,
+		RawBuf? HdrRaw = null, int HdrStride = 0, float HdrSdrWhite = 1.0f);
 
 	public static async Task<Result?> RunAsync(PxRect globalRc, int wheelX, int wheelY)
 	{
 		int w = globalRc.W, h = globalRc.H;
 		if (w < 16 || h < 36) return null;
 
+		var mons = HdrDisplay.QueryMonitors();
+		bool anyHdr = false;
+		float refSdrWhite = 1.0f;
+		foreach (var m in mons)
+		{
+			var mr = new PxRect(m.Bounds.Left, m.Bounds.Top, m.Bounds.W, m.Bounds.H);
+			if (!mr.Intersect(globalRc).Empty && m.IsHdr)
+			{
+				if (!anyHdr) refSdrWhite = m.SdrWhiteScRgb;
+				anyHdr = true;
+			}
+		}
+
+		bool keepHdr = anyHdr && (App.TryInst?.Config.UseHdrSave ?? false);
 		int stride = w * 4;
+		int hdrStride = w * 8;
 		byte[] prev = new byte[h * stride];
 		byte[] curr = new byte[h * stride];
 		byte[] probe = new byte[h * stride];
 
+		byte[]? currHdr = keepHdr ? new byte[h * hdrStride] : null;
+		byte[]? probeHdr = keepHdr ? new byte[h * hdrStride] : null;
+
 		int capRows = Math.Min(MaxStitchH, Math.Max(h * 4, 2048));
 		byte[] stitched = new byte[capRows * stride];
+		byte[]? stitchedHdr = keepHdr ? new byte[capRows * hdrStride] : null;
 		int stitchedH = h;
 
 		using var dib = new GdiDib(w, h);
@@ -53,8 +74,10 @@ internal static class ScrollCap
 		Win32.DwmFlush();
 		await Task.Delay(40);
 
-		GrabRegion(dib, globalRc.X, globalRc.Y, w, h, prev);
+		GrabRegion(dib, globalRc.X, globalRc.Y, w, h, prev, anyHdr, mons, refSdrWhite, currHdr);
 		Buffer.BlockCopy(prev, 0, stitched, 0, h * stride);
+		if (stitchedHdr != null && currHdr != null)
+			Buffer.BlockCopy(currHdr, 0, stitchedHdr, 0, h * hdrStride);
 		hud.UpdatePreview(stitched, w, stitchedH);
 
 		// Wait for the left-click that picked the scroll target to release before arming click-to-stop
@@ -87,15 +110,17 @@ internal static class ScrollCap
 				if (_stopReq) break;
 
 				await DelayOrStop(85);
-				GrabRegion(dib, globalRc.X, globalRc.Y, w, h, curr);
+				GrabRegion(dib, globalRc.X, globalRc.Y, w, h, curr, anyHdr, mons, refSdrWhite, currHdr);
 
 				// Wait for smooth-scroll inertia (Chrome / Edge / WinUI / WPF SmoothScroll) to settle before matching
 				for (int settle = 0; settle < 4 && !_stopReq; settle++)
 				{
 					await DelayOrStop(42);
-					GrabRegion(dib, globalRc.X, globalRc.Y, w, h, probe);
+					GrabRegion(dib, globalRc.X, globalRc.Y, w, h, probe, anyHdr, mons, refSdrWhite, probeHdr);
 					double motion = QuickFrameDiff(curr, probe, w, h, x0, x1);
 					Buffer.BlockCopy(probe, 0, curr, 0, h * stride);
+					if (currHdr != null && probeHdr != null)
+						Buffer.BlockCopy(probeHdr, 0, currHdr, 0, h * hdrStride);
 					if (motion < 1.6) break;
 				}
 
@@ -121,14 +146,18 @@ internal static class ScrollCap
 					while (capRows < newTotalH)
 						capRows = Math.Min(MaxStitchH, capRows * 2);
 					Array.Resize(ref stitched, capRows * stride);
+					if (stitchedHdr != null)
+						Array.Resize(ref stitchedHdr, capRows * hdrStride);
 				}
 
 				// Overwrite previous sticky footer with newly exposed body rows + fresh bottom footer in one shot
 				int srcStartRow = actBot - shift;
 				int copyRows = addRows + footerH;
 				Buffer.BlockCopy(curr, srcStartRow * stride, stitched, writeY * stride, copyRows * stride);
+				if (stitchedHdr != null && currHdr != null)
+					Buffer.BlockCopy(currHdr, srcStartRow * hdrStride, stitchedHdr, writeY * hdrStride, copyRows * hdrStride);
 				stitchedH = newTotalH;
-				patch.Step(prev, curr, stitched, stitchedH, writeY - srcStartRow, headerH, footerH, probe); // probe frame is idle scratch here
+				patch.Step(prev, curr, stitched, stitchedH, writeY - srcStartRow, headerH, footerH, probe, currHdr, stitchedHdr); // probe frame is idle scratch here
 
 				Buffer.BlockCopy(curr, 0, prev, 0, h * stride);
 				hud.UpdatePreview(stitched, w, stitchedH);
@@ -145,8 +174,23 @@ internal static class ScrollCap
 		if (stitchedH < capRows)
 			Array.Resize(ref stitched, stitchedH * stride);
 
+		RawBuf? finalHdr = null;
+		if (stitchedHdr != null)
+		{
+			long hdrBytes = (long) stitchedH * hdrStride;
+			if (hdrBytes > 0 && hdrBytes <= int.MaxValue)
+			{
+				finalHdr = RawBuf.Rent((int) hdrBytes);
+				unsafe
+				{
+					fixed (byte* pSrc = stitchedHdr)
+						Buffer.MemoryCopy(pSrc, finalHdr.Ptr, hdrBytes, hdrBytes);
+				}
+			}
+		}
+
 		PxRect previewRc = hud.GetThumbScreenRect();
-		return new Result(stitched, w, stitchedH, previewRc);
+		return new Result(stitched, w, stitchedH, previewRc, finalHdr, finalHdr != null ? hdrStride : 0, refSdrWhite);
 	}
 
 	private static async Task DelayOrStop(int ms)
@@ -253,15 +297,21 @@ internal static class ScrollCap
 		return Win32.CallNextHookEx(_hKeyHook, nCode, wParam, lParam);
 	}
 
-	private static unsafe void GrabRegion(GdiDib dib, int gx, int gy, int w, int h, byte[] dst)
+	private static unsafe void GrabRegion(
+		GdiDib dib, int gx, int gy, int w, int h, byte[] dst,
+		bool anyHdr, List<HdrMonInfo> mons, float refSdrWhite, byte[]? dstHdr)
 	{
 		IntPtr sdc = Win32.GetDC(IntPtr.Zero);
 		Win32.BitBlt(dib.Mdc, 0, 0, w, h, sdc, gx, gy, Win32.SRCCOPY | Win32.CAPTUREBLT);
 		Win32.ReleaseDC(IntPtr.Zero, sdc);
+		Win32.GdiFlush();
 
+		int stride = w * 4;
+		int hdrStride = w * 8;
 		int n = w * h;
 		ulong* s64 = (ulong*) dib.Bits;
 		fixed (byte* pDst = dst)
+		fixed (byte* pHdr = dstHdr)
 		{
 			ulong* d64 = (ulong*) pDst;
 			int n64 = n >> 1;
@@ -269,6 +319,40 @@ internal static class ScrollCap
 				d64[i] = s64[i] | 0xFF000000FF000000UL;
 			if ((n & 1) != 0)
 				((uint*) pDst)[n - 1] = ((uint*) dib.Bits)[n - 1] | 0xFF000000u;
+
+			if (!anyHdr) return;
+
+			if (pHdr != null)
+				HdrColor.SdrBgraToFp16(pDst, w, h, stride, pHdr, hdrStride, refSdrWhite);
+
+			var capRc = new PxRect(gx, gy, w, h);
+			foreach (var m in mons)
+			{
+				if (!m.IsHdr) continue;
+				var mr = new PxRect(m.Bounds.Left, m.Bounds.Top, m.Bounds.W, m.Bounds.H);
+				var inter = mr.Intersect(capRc);
+				if (inter.Empty) continue;
+
+				int subX = inter.X - m.Bounds.Left;
+				int subY = inter.Y - m.Bounds.Top;
+				int dstX = inter.X - gx;
+				int dstY = inter.Y - gy;
+				byte* dstBgraSub = pDst + (long) dstY * stride + (dstX << 2);
+
+				if (pHdr != null)
+				{
+					byte* dstFp16Sub = pHdr + (long) dstY * hdrStride + (long) dstX * 8;
+					if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, dstFp16Sub, hdrStride, out float maxNits))
+						HdrColor.ToneMapFp16ToBgra(dstFp16Sub, inter.W, inter.H, hdrStride, dstBgraSub, stride, m.SdrWhiteScRgb, maxNits);
+				}
+				else
+				{
+					int tmpStride = inter.W * 8;
+					using var tmpFp16 = RawBuf.Rent(inter.H * tmpStride);
+					if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, tmpFp16.Ptr, tmpStride, out float maxNits))
+						HdrColor.ToneMapFp16ToBgra(tmpFp16.Ptr, inter.W, inter.H, tmpStride, dstBgraSub, stride, m.SdrWhiteScRgb, maxNits);
+				}
+			}
 		}
 	}
 

@@ -22,7 +22,9 @@ internal sealed class ScrollPatch
 	}
 
 	// scratch must hold 2 * w * h bytes (the settle-probe frame is free by now)
-	public unsafe void Step(byte[] prev, byte[] curr, byte[] stitched, int stitchedH, int currTop, int hdr, int ftr, byte[] scratch)
+	public unsafe void Step(
+		byte[] prev, byte[] curr, byte[] stitched, int stitchedH, int currTop, int hdr, int ftr, byte[] scratch,
+		byte[]? currHdr = null, byte[]? stitchedHdr = null)
 	{
 		int w = _w, h = _h, n = w * h;
 		int d = currTop - _top;
@@ -77,16 +79,24 @@ internal sealed class ScrollPatch
 				}
 			}
 
-			for (int y = y0; y < y1; y++)
+			fixed (byte* pCh = currHdr)
+			fixed (byte* pSh = stitchedHdr)
 			{
-				byte* g = grown + y * w, a = pend + y * w;
-				uint* src = (uint*) (pc + (long) y * w * 4);
-				uint* dst = (uint*) (ps + (long) (currTop + y) * w * 4);
-				for (int x = 0; x < w; x++)
+				bool syncHdr = pCh != null && pSh != null;
+				for (int y = y0; y < y1; y++)
 				{
-					if (a[x] == 0 || g[x] != 0) continue;
-					dst[x] = src[x];
-					a[x] = 0;
+					byte* g = grown + y * w, a = pend + y * w;
+					uint* src = (uint*) (pc + (long) y * w * 4);
+					uint* dst = (uint*) (ps + (long) (currTop + y) * w * 4);
+					ulong* srcH = syncHdr ? (ulong*) (pCh + (long) y * w * 8) : null;
+					ulong* dstH = syncHdr ? (ulong*) (pSh + (long) (currTop + y) * w * 8) : null;
+					for (int x = 0; x < w; x++)
+					{
+						if (a[x] == 0 || g[x] != 0) continue;
+						dst[x] = src[x];
+						if (syncHdr) dstH[x] = srcH[x];
+						a[x] = 0;
+					}
 				}
 			}
 		}

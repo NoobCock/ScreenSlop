@@ -1,11 +1,14 @@
 using System;
 
 using ScreenSlop.Config;
+using ScreenSlop.Native;
 
 namespace ScreenSlop.UI.Settings;
 
 public partial class CapturePage : SettingsPage
 {
+	private bool _syncingHdr;
+
 	public CapturePage() => InitializeComponent();
 
 	internal void ApplyLang()
@@ -23,6 +26,9 @@ public partial class CapturePage : SettingsPage
 		ItmScopeAll.Content = Locale.Text("全部显示器画面", "All monitors");
 		LblExcludeSelf.Text = Locale.Text("使软件界面在截屏中不可见", "Hide App UI from Captures");
 		LblCapCursor.Text = Locale.Text("捕获鼠标指针", "Capture Mouse Cursor");
+		LblHdrMode.Text = Locale.Text("HDR 截图模式", "HDR Capture Mode");
+		ItmHdrToneMap.Content = Locale.Text("自动 ToneMapping", "Auto ToneMapping");
+		ItmHdrSave.Content = Locale.Text("高对比度像素保存", "Save HDR Pixels");
 	}
 
 	internal void Init(AppConfig c)
@@ -31,6 +37,8 @@ public partial class CapturePage : SettingsPage
 		CmbFullScope.SelectedIndex = c.FullAllMonitors ? 1 : 0;
 		SwExcludeSelf.IsChecked = c.ExcludeSelf;
 		SwCapCursor.IsChecked = c.CaptureCursor;
+		SyncHdrModeFromConfig();
+		RefreshHdrVisibility(animate: false);
 
 		BtnRegion.Click += (_, _) => _ = App.Inst.TriggerCaptureAsync(0, fromPanel: true);
 		BtnFull.Click += (_, _) => _ = App.Inst.TriggerCaptureAsync(1, fromPanel: true);
@@ -44,5 +52,52 @@ public partial class CapturePage : SettingsPage
 			App.Inst.ApplyCaptureExclusion();
 		});
 		SwCapCursor.Click += (_, _) => SaveUi(c => c.CaptureCursor = SwCapCursor.IsChecked == true);
+		CmbHdrMode.SelectionChanged += (_, _) => OnHdrModeChanged();
+	}
+
+	internal void SyncHdrModeFromConfig()
+	{
+		_syncingHdr = true;
+		CmbHdrMode.SelectedIndex = App.Inst.Config.UseHdrSave ? 1 : 0;
+		_syncingHdr = false;
+	}
+
+	internal void RefreshHdrVisibility(bool animate)
+	{
+		bool active = HdrDisplay.AnyHdrActive();
+		Owner.SetSectionOpen(CardHdrMode, active, animate);
+	}
+
+	private async void OnHdrModeChanged()
+	{
+		if (_syncingHdr) return;
+		int want = CmbHdrMode.SelectedIndex == 1 ? 1 : 0;
+		var cfg = App.Inst.Config;
+
+		if (want == 1 && cfg.ImgFormat != 3)
+		{
+			CmbHdrMode.IsDropDownOpen = false;
+			bool accepted = await Owner.ConfirmAsync(
+				Locale.Text("切换为 AVIF 格式？", "Switch to AVIF?"),
+				Locale.Text("保存 HDR 像素需要 AVIF 格式。切换后，所有新截图都将保存为 AVIF 文件。",
+					"Saving HDR pixels requires AVIF. All future screenshots will be saved in this format."),
+				Locale.Text("切换为 AVIF", "Switch to AVIF"));
+			if (CmbHdrMode.IsVisible) CmbHdrMode.Focus();
+			if (!accepted)
+			{
+				SyncHdrModeFromConfig();
+				return;
+			}
+
+			SaveUi(c =>
+			{
+				c.ImgFormat = 3;
+				c.HdrMode = 1;
+			});
+			Owner.SyncImgFormatFromConfig();
+			return;
+		}
+
+		SaveUi(c => c.HdrMode = want);
 	}
 }

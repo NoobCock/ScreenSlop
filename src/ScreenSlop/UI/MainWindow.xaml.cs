@@ -41,6 +41,7 @@ public partial class MainWindow : Window
 		GeneralSettings.Init(c);
 
 		Loaded += (_, _) => MoveNavPill(_navs[_curIdx], animate: false);
+		Activated += (_, _) => CaptureSettings.RefreshHdrVisibility(animate: true);
 		Deactivated += (_, _) => HotkeySettings.CancelRec();
 		BtnToggleNav.Click += (_, _) => ToggleNav();
 		InitSearch();
@@ -50,7 +51,13 @@ public partial class MainWindow : Window
 	}
 
 	public void SyncHotkeyBadges() => HotkeySettings.SyncHotkeyBadges();
-	public void OnDisplayMetricsChanged() => GeneralSettings.OnDisplayMetricsChanged();
+	public void OnDisplayMetricsChanged()
+	{
+		GeneralSettings.OnDisplayMetricsChanged();
+		CaptureSettings.RefreshHdrVisibility(animate: true);
+	}
+	internal void SyncImgFormatFromConfig() => OutputSettings.SyncImgFormatFromConfig();
+	internal void SyncHdrModeFromConfig() => CaptureSettings.SyncHdrModeFromConfig();
 	public void SyncGestureExternalText(int gestureIdx, string path) => GeneralSettings.SyncGestureExternalText(gestureIdx, path);
 	public void OnThemeChanged() => AnnotationSettings.ApplyTheme();
 
@@ -89,6 +96,7 @@ public partial class MainWindow : Window
 
 	protected override void OnClosing(CancelEventArgs e)
 	{
+		_confirmation?.TrySetResult(false);
 		CancelPageInput();
 		base.OnClosing(e);
 	}
@@ -141,6 +149,8 @@ public partial class MainWindow : Window
 	{
 		int prevIdx = _curIdx;
 		_curIdx = nextIdx;
+		if (nextIdx == 0)
+			CaptureSettings.RefreshHdrVisibility(animate: false);
 		int tok = ++_animTok;
 
 		ResetView(ViewSearch, visible: false);

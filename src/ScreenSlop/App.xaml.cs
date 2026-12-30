@@ -119,6 +119,7 @@ public partial class App : Application
 		{
 			Dispatcher.BeginInvoke(() =>
 			{
+				HdrDisplay.InvalidateCache();
 				if (Config.ClampPreviewSizes(out _)) Config.Save();
 				MainWin?.OnDisplayMetricsChanged();
 			});
@@ -224,6 +225,7 @@ public partial class App : Application
 	{
 		Dispatcher.BeginInvoke(() =>
 		{
+			HdrDisplay.InvalidateCache();
 			if (Config.ClampPreviewSizes(out _)) Config.Save();
 			MainWin?.OnDisplayMetricsChanged();
 		});

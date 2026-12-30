@@ -92,6 +92,67 @@ public static class Exporter
 		return raw;
 	}
 
+	internal static unsafe RawBuf? ExtractHdr(
+		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items,
+		out int hdrStride, out float sdrWhite)
+	{
+		hdrStride = 0;
+		sdrWhite = shot.HdrSdrWhite;
+		if (!shot.HasHdr) return null;
+
+		rc = rc.Clamp(shot.W, shot.H);
+		var hdrOut = shot.CropHdrCopy(rc, out int localHdrStride);
+		hdrStride = localHdrStride;
+		if (hdrOut == null || items.Count == 0)
+			return hdrOut;
+
+		int w = Math.Max(1, rc.W), h = Math.Max(1, rc.H);
+		int ovStride = w * 4;
+		var batch = new List<AnnItem>();
+
+		void FlushBatch()
+		{
+			if (batch.Count == 0) return;
+			var dv = new DrawingVisual();
+			RenderOptions.SetBitmapScalingMode(dv, BitmapScalingMode.NearestNeighbor);
+			using (var dc = dv.RenderOpen())
+			{
+				dc.PushTransform(new TranslateTransform(-rc.X, -rc.Y));
+				foreach (var it in batch)
+					it.Draw(dc, shot, 1.0);
+				dc.Pop();
+			}
+			var rtb = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
+			rtb.Render(dv);
+			using var ovRaw = RawBuf.Rent(h * ovStride);
+			rtb.CopyPixels(Int32Rect.Empty, ovRaw.Handle, ovRaw.Length, ovStride);
+			HdrColor.BlendPbgraOverlayOntoFp16(ovRaw.Ptr, ovStride, hdrOut.Ptr, localHdrStride, w, h, shot.HdrSdrWhite);
+			batch.Clear();
+		}
+
+		foreach (var it in items)
+		{
+			if (it is MosaicAnn ma)
+			{
+				FlushBatch();
+				HdrMosaic.Apply(ma, hdrOut.Ptr, w, h, localHdrStride, rc);
+			}
+			else
+			{
+				batch.Add(it);
+			}
+		}
+		FlushBatch();
+		return hdrOut;
+	}
+
+	private static byte[] EncodeForDisk(RawBuf sdrRaw, RawBuf? hdrRaw, int w, int h, int sdrStride, int hdrStride, string ext, int quality)
+	{
+		if (hdrRaw != null && ext.Equals(".avif", StringComparison.OrdinalIgnoreCase))
+			return Codec.EncodeAvifHdr10(hdrRaw, w, h, hdrStride, quality);
+		return Codec.Encode(sdrRaw, w, h, sdrStride, ext, quality);
+	}
+
 	public static void CopyCapture(Shot shot, PxRect rc, IReadOnlyList<AnnItem> items)
 	{
 		using var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
@@ -149,6 +210,7 @@ public static class Exporter
 		}
 
 		var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
+		var hdrRaw = ExtractHdr(shot, rc, items, out int hdrStride, out float hdrSdrWhite);
 		int quality = cfg.ImgQuality;
 		string ext = Path.GetExtension(path).ToLowerInvariant();
 		if (string.IsNullOrEmpty(ext)) ext = cfg.DefaultExt;
@@ -164,7 +226,8 @@ public static class Exporter
 			toast = ShotToastWin.ShowToastFromRaw(
 				cfg.ShotAnim, raw, w, h, stride, globalRc,
 				keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta,
-				allowFlash: allowFlash, onFirstFrame: onToastFirstFrame);
+				allowFlash: allowFlash, onFirstFrame: onToastFirstFrame,
+				hdrRaw: hdrRaw, hdrStride: hdrStride, hdrSdrWhite: hdrSdrWhite);
 			if (toast != null && ext is ".png" or ".bmp")
 				toast.DropRawAfterSave = true;
 		}
@@ -178,7 +241,7 @@ public static class Exporter
 			await EncodeGate.WaitAsync().ConfigureAwait(false);
 			try
 			{
-				byte[] encoded = Codec.Encode(raw, w, h, stride, ext, quality);
+				byte[] encoded = EncodeForDisk(raw, hdrRaw, w, h, stride, hdrStride, ext, quality);
 				string? dir = Path.GetDirectoryName(path);
 				if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 				File.WriteAllBytes(path, encoded);
@@ -192,6 +255,7 @@ public static class Exporter
 			{
 				EncodeGate.Release();
 				raw.Dispose();
+				hdrRaw?.Dispose();
 			}
 		});
 
@@ -223,25 +287,28 @@ public static class Exporter
 		}
 
 		var raw = ExtractRaw(shot, rc, items, out int w, out int h, out int stride);
+		var hdrRaw = ExtractHdr(shot, rc, items, out int hdrStride, out float hdrSdrWhite);
 		var globalRc = toastOriginOverride.Empty
 			? new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H)
 			: toastOriginOverride;
 		var meta = shot.BuildMeta(w, h, rc);
-		return DispatchRawOutput(raw, w, h, stride, globalRc, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved, allowFlash, onToastFirstFrame);
+		return DispatchRawOutput(raw, w, h, stride, globalRc, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved, allowFlash, onToastFirstFrame, hdrRaw, hdrStride, hdrSdrWhite);
 	}
 
 	internal static Task DispatchFastGrabOutput(Shot.DirectGrab grab, AppConfig cfg)
 	{
 		bool doCopy = cfg.AutoCopy || !cfg.AutoSave;
 		bool doSave = cfg.AutoSave;
-		return DispatchRawOutput(grab.Raw, grab.W, grab.H, grab.Stride, grab.GlobalRc, grab.Meta, cfg, doCopy, doSave, notifyClipWhenUnsaved: true);
+		return DispatchRawOutput(grab.Raw, grab.W, grab.H, grab.Stride, grab.GlobalRc, grab.Meta, cfg, doCopy, doSave, notifyClipWhenUnsaved: true,
+			hdrRaw: grab.HdrRaw, hdrStride: grab.HdrStride, hdrSdrWhite: grab.HdrSdrWhite);
 	}
 
 	private static Task DispatchRawOutput(
 		RawBuf raw, int w, int h, int stride,
 		PxRect globalRc, NameFmt.CaptureMeta meta,
 		AppConfig cfg, bool doCopy, bool doSave, bool notifyClipWhenUnsaved,
-		bool allowFlash = true, Action? onToastFirstFrame = null)
+		bool allowFlash = true, Action? onToastFirstFrame = null,
+		RawBuf? hdrRaw = null, int hdrStride = 0, float hdrSdrWhite = 1.0f)
 	{
 		string ext = cfg.DefaultExt;
 		int quality = cfg.ImgQuality;
@@ -257,7 +324,8 @@ public static class Exporter
 			toast = ShotToastWin.ShowToastFromRaw(
 				cfg.ShotAnim, raw, w, h, stride, globalRc,
 				keepFullBmp: NeedFullToastBmp(cfg, doSave, ext), meta: meta,
-				allowFlash: allowFlash, onFirstFrame: onToastFirstFrame);
+				allowFlash: allowFlash, onFirstFrame: onToastFirstFrame,
+				hdrRaw: hdrRaw, hdrStride: hdrStride, hdrSdrWhite: hdrSdrWhite);
 			if (toast != null && doSave && ext is ".png" or ".bmp")
 				toast.DropRawAfterSave = true;
 		}
@@ -276,7 +344,7 @@ public static class Exporter
 				byte[]? diskBytes = null;
 				if (doSave)
 				{
-					diskBytes = Codec.Encode(raw, w, h, stride, ext, quality);
+					diskBytes = EncodeForDisk(raw, hdrRaw, w, h, stride, hdrStride, ext, quality);
 					saved = WriteEncodedBytes(diskBytes, targetDir, targetPath);
 				}
 
@@ -297,6 +365,7 @@ public static class Exporter
 			{
 				EncodeGate.Release();
 				raw.Dispose();
+				hdrRaw?.Dispose();
 			}
 
 			if (doCopy && (hDib != IntPtr.Zero || hPng != IntPtr.Zero))
@@ -487,7 +556,7 @@ public static class Exporter
 		App.TryInst?.NotifyActivity();
 	}
 
-	public static Task<string> SaveBitmapToPathAsync(BitmapSource bmp, string fullPath, AppConfig cfg)
+	internal static Task<string> SaveBitmapToPathAsync(BitmapSource bmp, string fullPath, AppConfig cfg, RawBuf? hdrRaw = null, int hdrStride = 0)
 	{
 		int w = Math.Max(1, bmp.PixelWidth);
 		int h = Math.Max(1, bmp.PixelHeight);
@@ -499,13 +568,14 @@ public static class Exporter
 
 		var raw = RawBuf.Rent(h * stride);
 		CopyBgraPixels(bmp, raw, stride);
+		var pinnedHdr = hdrRaw?.AddRef();
 
 		return EnqueueTrackedJob(async () =>
 		{
 			await EncodeGate.WaitAsync().ConfigureAwait(false);
 			try
 			{
-				byte[] data = Codec.Encode(raw, w, h, stride, ext, quality);
+				byte[] data = EncodeForDisk(raw, pinnedHdr, w, h, stride, hdrStride, ext, quality);
 				return WriteEncodedBytes(data, dir, fullPath);
 			}
 			catch
@@ -516,11 +586,12 @@ public static class Exporter
 			{
 				EncodeGate.Release();
 				raw.Dispose();
+				pinnedHdr?.Dispose();
 			}
 		});
 	}
 
-	public static Task<string> SaveBitmapToDefaultAsync(BitmapSource bmp, AppConfig cfg, NameFmt.CaptureMeta? meta = null)
+	internal static Task<string> SaveBitmapToDefaultAsync(BitmapSource bmp, AppConfig cfg, NameFmt.CaptureMeta? meta = null, RawBuf? hdrRaw = null, int hdrStride = 0)
 	{
 		int w = Math.Max(1, bmp.PixelWidth);
 		int h = Math.Max(1, bmp.PixelHeight);
@@ -532,13 +603,14 @@ public static class Exporter
 
 		var raw = RawBuf.Rent(h * stride);
 		CopyBgraPixels(bmp, raw, stride);
+		var pinnedHdr = hdrRaw?.AddRef();
 
 		return EnqueueTrackedJob(async () =>
 		{
 			await EncodeGate.WaitAsync().ConfigureAwait(false);
 			try
 			{
-				byte[] data = Codec.Encode(raw, w, h, stride, ext, quality);
+				byte[] data = EncodeForDisk(raw, pinnedHdr, w, h, stride, hdrStride, ext, quality);
 				return WriteEncodedBytes(data, dir, fullPath);
 			}
 			catch
@@ -549,11 +621,12 @@ public static class Exporter
 			{
 				EncodeGate.Release();
 				raw.Dispose();
+				pinnedHdr?.Dispose();
 			}
 		});
 	}
 
-	public static Task<string> SaveBitmapToTempAsync(BitmapSource bmp, AppConfig cfg)
+	internal static Task<string> SaveBitmapToTempAsync(BitmapSource bmp, AppConfig cfg, RawBuf? hdrRaw = null, int hdrStride = 0)
 	{
 		int w = Math.Max(1, bmp.PixelWidth);
 		int h = Math.Max(1, bmp.PixelHeight);
@@ -563,6 +636,7 @@ public static class Exporter
 
 		var raw = RawBuf.Rent(h * stride);
 		CopyBgraPixels(bmp, raw, stride);
+		var pinnedHdr = hdrRaw?.AddRef();
 
 		return EnqueueTrackedJob(async () =>
 		{
@@ -575,7 +649,7 @@ public static class Exporter
 
 				string fileName = $"ScreenSlop_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Guid.NewGuid().ToString("N")[..4]}{ext}";
 				string fullPath = Path.Combine(dir, fileName);
-				byte[] data = Codec.Encode(raw, w, h, stride, ext, quality);
+				byte[] data = EncodeForDisk(raw, pinnedHdr, w, h, stride, hdrStride, ext, quality);
 				File.WriteAllBytes(fullPath, data);
 				return fullPath;
 			}
@@ -587,6 +661,7 @@ public static class Exporter
 			{
 				EncodeGate.Release();
 				raw.Dispose();
+				pinnedHdr?.Dispose();
 			}
 		});
 	}

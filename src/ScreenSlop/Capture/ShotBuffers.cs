@@ -194,6 +194,7 @@ public sealed unsafe partial class Shot
 			FreeBufs.Pop().Dispose();
 		_fastDib?.Dispose();
 		_fastDib = null;
+		HdrDisplay.TrimIdle();
 		RawBuf.TrimIdle();
 	}
 
@@ -205,6 +206,11 @@ public sealed unsafe partial class Shot
 		_gaussCache.Clear();
 		PixelData = IntPtr.Zero;
 		Bmp = null!;
+
+		var hdr = HdrRaw;
+		HdrRaw = null;
+		HdrStride = 0;
+		hdr?.Dispose();
 
 		var st = _standalone;
 		_standalone = null;

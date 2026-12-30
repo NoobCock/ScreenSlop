@@ -155,6 +155,8 @@ public partial class OverlayWin
 		if (res is { W: > 0, H: > 0 } ok)
 		{
 			var stitchedShot = Shot.FromStandaloneBgra(ok.Bgra, ok.W, ok.H, globalSel.X, globalSel.Y, monScale, hMon);
+			if (ok.HdrRaw != null)
+				stitchedShot.AttachOwnedHdr(ok.HdrRaw, ok.HdrStride, ok.HdrSdrWhite);
 			ScrollEditWin.Open(stitchedShot, hMon, launchFromGlobalPx: ok.PreviewGlobalRc);
 		}
 	}

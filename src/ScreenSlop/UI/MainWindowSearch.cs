@@ -298,7 +298,7 @@ public partial class MainWindow
 
 	private void OnWindowSearchPreviewKeyDown(object sender, KeyEventArgs e)
 	{
-		if (IsRecordingHotkey) return;
+		if (_confirmation != null || IsRecordingHotkey) return;
 
 		if (e.Key == Key.F && (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control)
 		{
@@ -316,7 +316,7 @@ public partial class MainWindow
 
 	private void OnWindowSearchPreviewMouseDown(object sender, MouseButtonEventArgs e)
 	{
-		if (!_searchOpen || !string.IsNullOrWhiteSpace(TxtSearch.Text))
+		if (_confirmation != null || !_searchOpen || !string.IsNullOrWhiteSpace(TxtSearch.Text))
 			return;
 
 		if (e.OriginalSource is DependencyObject src &&
@@ -380,6 +380,7 @@ public partial class MainWindow
 
 		foreach (var slot in _cardSlots)
 		{
+			if (slot.Card.Visibility != Visibility.Visible) continue;
 			string hay = BuildSlotHaystack(slot);
 			bool allHit = true;
 			for (int i = 0; i < tokens.Length; i++)

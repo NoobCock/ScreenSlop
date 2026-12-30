@@ -34,7 +34,8 @@ internal sealed partial class ShotToastWin
 	private unsafe ToastItem SpawnItemFromRaw(
 		int mode, RawBuf raw, int srcW, int srcH, int srcStride,
 		PxRect globalSrc, bool keepFullBmp, Win32.MONITORINFO mi,
-		bool allowFlash = true, Action? onFirstFrame = null)
+		bool allowFlash = true, Action? onFirstFrame = null,
+		RawBuf? hdrRaw = null, int hdrStride = 0, float hdrSdrWhite = 1.0f)
 	{
 		double monScale = 1.0;
 		if (Win32.GetDpiForMonitor(_hMon, Win32.MDT_EFFECTIVE_DPI, out uint dpiX, out _) == 0 && dpiX > 0)
@@ -90,6 +91,7 @@ internal sealed partial class ShotToastWin
 		double iosPad = padPx / safeScale;
 
 		RawBuf? retainedRaw = keepFullBmp ? raw.AddRef() : null;
+		RawBuf? retainedHdr = hdrRaw?.AddRef();
 
 		BitmapSource? immediateGpuBmp = null;
 		if (mode == 2)
@@ -120,9 +122,12 @@ internal sealed partial class ShotToastWin
 		var item = new ToastItem(this, mode, anchor, bmp: null, globalSrc, "", cardElem)
 		{
 			RetainedRaw = retainedRaw,
+			RetainedHdrRaw = retainedHdr,
 			RawW = srcW,
 			RawH = srcH,
 			RawStride = srcStride,
+			HdrStride = retainedHdr != null ? hdrStride : 0,
+			HdrSdrWhite = hdrSdrWhite > 0.0f ? hdrSdrWhite : 1.0f,
 			ScaleTargetA = targetA,
 			ScaleTargetB = targetB,
 			ImgVisual = imgVis,

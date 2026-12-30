@@ -22,7 +22,10 @@ internal sealed class ToastItem
 	internal readonly int Anchor; // 0=BL, 1=BR, 2=TL, 3=TR, 4=BC, 5=TC
 	internal BitmapSource? Bmp;
 	internal RawBuf? RetainedRaw;
+	internal RawBuf? RetainedHdrRaw;
 	internal int RawW, RawH, RawStride;
+	internal int HdrStride;
+	internal float HdrSdrWhite = 1.0f;
 	internal bool DropRawAfterSave;
 	internal readonly PxRect GlobalSrc;
 	internal NameFmt.CaptureMeta? Meta;
@@ -183,6 +186,9 @@ internal sealed class ToastItem
 
 		RetainedRaw?.Dispose();
 		RetainedRaw = null;
+		RetainedHdrRaw?.Dispose();
+		RetainedHdrRaw = null;
+		HdrStride = 0;
 		Bmp = null;
 		GpuThumb = null;
 		ThumbTask = null;

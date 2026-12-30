@@ -425,7 +425,8 @@ internal sealed partial class ShotToastWin
 		item.PullMesh = null;
 		item.PullSourceBmp = null;
 
-		var cloaked = StickerWin.SpawnCloakedAtTarget(srcBmp, fitScale, targetGlobalPx, monScale, item.Meta);
+		var cloaked = StickerWin.SpawnCloakedAtTarget(srcBmp, fitScale, targetGlobalPx, monScale, item.Meta,
+			item.RetainedHdrRaw, item.HdrStride, item.HdrSdrWhite);
 		_settlingMeshes.Add(mesh);
 
 		int anchor = item.Anchor;
@@ -770,10 +771,20 @@ internal sealed partial class ShotToastWin
 				var startRc = new PxRect(item.PxL, item.PxT, Math.Max(16, item.PxR - item.PxL), Math.Max(16, item.PxB - item.PxT));
 				int anchor = item.Anchor;
 				var meta = item.Meta;
+				var hdrRef = item.RetainedHdrRaw?.AddRef();
+				int hdrStride = item.HdrStride;
+				float hdrSdrW = item.HdrSdrWhite;
 				RemoveItemImmediate(item);
 				RestackAnchor(anchor);
 
-				StickerWin.Spawn(bmp, startRc, pullVec, fromToast: true, meta: meta);
+				try
+				{
+					StickerWin.Spawn(bmp, startRc, pullVec, fromToast: true, meta: meta, hdrRaw: hdrRef, hdrStride: hdrStride, hdrSdrWhite: hdrSdrW);
+				}
+				finally
+				{
+					hdrRef?.Dispose();
+				}
 				return;
 			}
 
@@ -797,7 +808,10 @@ internal sealed partial class ShotToastWin
 				if (item.RetainedRaw != null && item.RetainedRaw.Handle != IntPtr.Zero && item.RawW > 0 && item.RawH > 0)
 				{
 					var pinned = item.RetainedRaw.AddRef();
+					var pinnedHdr = item.RetainedHdrRaw?.AddRef();
 					int rw = item.RawW, rh = item.RawH, rs = item.RawStride;
+					int hs = item.HdrStride;
+					float hsw = item.HdrSdrWhite;
 					item.Closing = true;
 					item.DwellTimer?.Stop();
 					item.Card.IsHitTestVisible = false;
@@ -805,11 +819,13 @@ internal sealed partial class ShotToastWin
 					try
 					{
 						ScrollEditWin.OpenFromRaw(pinned, rw, rh, rs, globalRc, savedPath, saveTask,
-							launchFromGlobalPx: startRc, fromWhiteRim: hasRim, onFirstFrame: FinishHandoff);
+							launchFromGlobalPx: startRc, fromWhiteRim: hasRim, onFirstFrame: FinishHandoff,
+							hdrRaw: pinnedHdr, hdrStride: hs, hdrSdrWhite: hsw);
 					}
 					finally
 					{
 						pinned.Dispose();
+						pinnedHdr?.Dispose();
 					}
 					return;
 				}
@@ -824,12 +840,23 @@ internal sealed partial class ShotToastWin
 
 				UpdateItemScreenBounds(item);
 				startRc = new PxRect(item.PxL, item.PxT, Math.Max(16, item.PxR - item.PxL), Math.Max(16, item.PxB - item.PxT));
+				var fallbackHdr = item.RetainedHdrRaw?.AddRef();
+				int fbHs = item.HdrStride;
+				float fbHsw = item.HdrSdrWhite;
 				item.Closing = true;
 				item.DwellTimer?.Stop();
 				item.Card.IsHitTestVisible = false;
 				PollCursorHit();
-				ScrollEditWin.OpenFromBitmap(bmp, globalRc, savedPath, saveTask,
-					launchFromGlobalPx: startRc, fromWhiteRim: hasRim, onFirstFrame: FinishHandoff);
+				try
+				{
+					ScrollEditWin.OpenFromBitmap(bmp, globalRc, savedPath, saveTask,
+						launchFromGlobalPx: startRc, fromWhiteRim: hasRim, onFirstFrame: FinishHandoff,
+						hdrRaw: fallbackHdr, hdrStride: fbHs, hdrSdrWhite: fbHsw);
+				}
+				finally
+				{
+					fallbackHdr?.Dispose();
+				}
 				return;
 			}
 
@@ -850,7 +877,7 @@ internal sealed partial class ShotToastWin
 					var bmp = await ResolveItemBitmapAsync(item);
 					if (bmp != null)
 					{
-						path = await Exporter.SaveBitmapToDefaultAsync(bmp, cfg, item.Meta);
+						path = await Exporter.SaveBitmapToDefaultAsync(bmp, cfg, item.Meta, item.RetainedHdrRaw, item.HdrStride);
 						if (!string.IsNullOrEmpty(path))
 							item.SavedPath = path;
 					}
@@ -879,8 +906,18 @@ internal sealed partial class ShotToastWin
 					return;
 				}
 
+				var hdrPin = item.RetainedHdrRaw?.AddRef();
+				int hdrS = item.HdrStride;
 				BeginDismissItem(item, fast: true);
-				string saved = await Exporter.SaveBitmapToPathAsync(bmp, chosen, cfg);
+				string saved;
+				try
+				{
+					saved = await Exporter.SaveBitmapToPathAsync(bmp, chosen, cfg, hdrPin, hdrS);
+				}
+				finally
+				{
+					hdrPin?.Dispose();
+				}
 				if (!string.IsNullOrEmpty(saved))
 					item.SavedPath = saved;
 				return;
@@ -894,7 +931,7 @@ internal sealed partial class ShotToastWin
 					var bmp = await ResolveItemBitmapAsync(item);
 					if (bmp != null)
 					{
-						path = await Exporter.SaveBitmapToDefaultAsync(bmp, cfg, item.Meta);
+						path = await Exporter.SaveBitmapToDefaultAsync(bmp, cfg, item.Meta, item.RetainedHdrRaw, item.HdrStride);
 						if (!string.IsNullOrEmpty(path))
 							item.SavedPath = path;
 					}
@@ -944,7 +981,7 @@ internal sealed partial class ShotToastWin
 					var bmp = await ResolveItemBitmapAsync(item);
 					if (bmp != null)
 					{
-						targetFile = await Exporter.SaveBitmapToTempAsync(bmp, cfg);
+						targetFile = await Exporter.SaveBitmapToTempAsync(bmp, cfg, item.RetainedHdrRaw, item.HdrStride);
 						if (!string.IsNullOrEmpty(targetFile))
 							item.TempPath = targetFile;
 					}

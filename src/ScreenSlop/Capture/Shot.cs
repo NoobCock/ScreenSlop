@@ -14,7 +14,9 @@ namespace ScreenSlop.Capture;
 
 public sealed unsafe partial class Shot
 {
-	internal readonly record struct DirectGrab(RawBuf Raw, int W, int H, int Stride, PxRect GlobalRc, NameFmt.CaptureMeta Meta);
+	internal readonly record struct DirectGrab(
+		RawBuf Raw, int W, int H, int Stride, PxRect GlobalRc, NameFmt.CaptureMeta Meta,
+		RawBuf? HdrRaw = null, int HdrStride = 0, float HdrSdrWhite = 1.0f);
 
 	public int Vx { get; private set; }
 	public int Vy { get; private set; }
@@ -24,6 +26,10 @@ public sealed unsafe partial class Shot
 	public int PixelStride { get; private set; }
 	public IntPtr PixelData { get; private set; }
 	public byte* PixelPtr => (byte*) PixelData;
+	internal RawBuf? HdrRaw { get; private set; }
+	internal int HdrStride { get; private set; }
+	internal float HdrSdrWhite { get; private set; } = 1.0f;
+	internal bool HasHdr => HdrRaw != null && HdrRaw.Handle != IntPtr.Zero;
 	public BitmapSource Bmp { get; private set; } = null!;
 	public IntPtr MemDc => _buf?.Mdc ?? IntPtr.Zero;
 	public List<MonInfo> Mons { get; private set; } = new();
@@ -90,8 +96,44 @@ public sealed unsafe partial class Shot
 				for (int x = 0; x < cw; x++)
 					dp[x] = sp[x] | 0xFF000000u;
 			}
+			if (HasHdr)
+			{
+				byte* dstHdr = HdrRaw!.Ptr + (long) dstLocal.Y * HdrStride + (long) dstLocal.X * 8;
+				HdrColor.SdrBgraToFp16(pPatch, cw, ch, srcStride, dstHdr, HdrStride, HdrSdrWhite);
+			}
 		}
 		RebindInteropBitmap();
+	}
+
+	internal void AttachOwnedHdr(RawBuf? hdrRaw, int hdrStride, float sdrWhite)
+	{
+		HdrRaw?.Dispose();
+		HdrRaw = hdrRaw;
+		HdrStride = hdrRaw != null ? hdrStride : 0;
+		HdrSdrWhite = sdrWhite > 0.0f ? sdrWhite : 1.0f;
+	}
+
+	internal RawBuf? CropHdrCopy(PxRect rc, out int outStride)
+	{
+		outStride = 0;
+		if (!HasHdr) return null;
+		rc = rc.Clamp(W, H);
+		int cw = Math.Max(1, rc.W), ch = Math.Max(1, rc.H);
+		outStride = cw * 8;
+		long bytes = (long) ch * outStride;
+		if (bytes <= 0 || bytes > int.MaxValue) return null;
+
+		var dst = RawBuf.Rent((int) bytes);
+		byte* srcBase = HdrRaw!.Ptr;
+		int srcStride = HdrStride;
+		byte* dstBase = dst.Ptr;
+		for (int y = 0; y < ch; y++)
+		{
+			byte* s = srcBase + (long) (rc.Y + y) * srcStride + (long) rc.X * 8;
+			byte* d = dstBase + (long) y * outStride;
+			Buffer.MemoryCopy(s, d, outStride, outStride);
+		}
+		return dst;
 	}
 
 	public static Shot FromStandaloneBgra(byte[] bgra, int w, int h, int globalX, int globalY, double monScale, IntPtr hMon, string activeTitle = "", string activeProcess = "")
@@ -100,7 +142,11 @@ public sealed unsafe partial class Shot
 			return FromStandalonePtr(pSrc, w, h, w * 4, globalX, globalY, monScale, hMon, activeTitle, activeProcess);
 	}
 
-	internal static Shot FromStandalonePtr(byte* srcPtr, int w, int h, int srcStride, int globalX, int globalY, double monScale, IntPtr hMon, string activeTitle = "", string activeProcess = "")
+	internal static Shot FromStandalonePtr(
+		byte* srcPtr, int w, int h, int srcStride,
+		int globalX, int globalY, double monScale, IntPtr hMon,
+		string activeTitle = "", string activeProcess = "",
+		RawBuf? ownedHdr = null, int hdrStride = 0, float hdrSdrWhite = 1.0f)
 	{
 		w = Math.Max(1, w);
 		h = Math.Max(1, h);
@@ -130,12 +176,104 @@ public sealed unsafe partial class Shot
 			H = h,
 			PixelStride = dstStride,
 			PixelData = mem.View,
+			HdrRaw = ownedHdr,
+			HdrStride = ownedHdr != null ? hdrStride : 0,
+			HdrSdrWhite = hdrSdrWhite > 0.0f ? hdrSdrWhite : 1.0f,
 			Bmp = mem.Bmp,
 			Mons = [new MonInfo(hMon, new PxRect(0, 0, w, h), monScale > 0 ? monScale : 1.0)],
 			SnapWins = [],
 			ActiveTitle = activeTitle,
 			ActiveProcess = activeProcess
 		};
+	}
+
+	private static bool CaptureHdrRegions(
+		int capX, int capY, int capW, int capH,
+		byte* dstBgra, int bgraStride,
+		bool keepHdr,
+		out RawBuf? hdrBuf, out int hdrStride, out float refSdrWhite)
+	{
+		hdrBuf = null;
+		hdrStride = 0;
+		refSdrWhite = 1.0f;
+
+		var mons = HdrDisplay.QueryMonitors();
+		var capRc = new PxRect(capX, capY, capW, capH);
+		bool anyHdr = false, hadSdr = false;
+		foreach (var m in mons)
+		{
+			var mr = new PxRect(m.Bounds.Left, m.Bounds.Top, m.Bounds.W, m.Bounds.H);
+			if (mr.Intersect(capRc).Empty) continue;
+			if (m.IsHdr)
+			{
+				if (!anyHdr) refSdrWhite = m.SdrWhiteScRgb;
+				anyHdr = true;
+			}
+			else
+			{
+				hadSdr = true;
+			}
+		}
+		if (!anyHdr) return false;
+
+		if (keepHdr)
+		{
+			long hdrBytes = (long) capH * capW * 8;
+			if (hdrBytes > 0 && hdrBytes <= int.MaxValue)
+			{
+				hdrStride = capW * 8;
+				hdrBuf = RawBuf.Rent((int) hdrBytes);
+				if (hadSdr)
+					HdrColor.SdrBgraToFp16(dstBgra, capW, capH, bgraStride, hdrBuf.Ptr, hdrStride, refSdrWhite);
+			}
+		}
+
+		bool capturedAny = false;
+		foreach (var m in mons)
+		{
+			if (!m.IsHdr) continue;
+			var mr = new PxRect(m.Bounds.Left, m.Bounds.Top, m.Bounds.W, m.Bounds.H);
+			var inter = mr.Intersect(capRc);
+			if (inter.Empty) continue;
+
+			int subX = inter.X - m.Bounds.Left;
+			int subY = inter.Y - m.Bounds.Top;
+			int dstX = inter.X - capX;
+			int dstY = inter.Y - capY;
+			byte* dstBgraSub = dstBgra + (long) dstY * bgraStride + (dstX << 2);
+
+			if (hdrBuf != null)
+			{
+				byte* dstFp16Sub = hdrBuf.Ptr + (long) dstY * hdrStride + (long) dstX * 8;
+				if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, dstFp16Sub, hdrStride, out float maxNits))
+				{
+					HdrColor.ToneMapFp16ToBgra(dstFp16Sub, inter.W, inter.H, hdrStride, dstBgraSub, bgraStride, m.SdrWhiteScRgb, maxNits);
+					capturedAny = true;
+				}
+				else
+				{
+					HdrColor.SdrBgraToFp16(dstBgraSub, inter.W, inter.H, bgraStride, dstFp16Sub, hdrStride, m.SdrWhiteScRgb);
+				}
+			}
+			else
+			{
+				int tmpStride = inter.W * 8;
+				using var tmpFp16 = RawBuf.Rent(inter.H * tmpStride);
+				if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, tmpFp16.Ptr, tmpStride, out float maxNits))
+				{
+					HdrColor.ToneMapFp16ToBgra(tmpFp16.Ptr, inter.W, inter.H, tmpStride, dstBgraSub, bgraStride, m.SdrWhiteScRgb, maxNits);
+					capturedAny = true;
+				}
+			}
+		}
+
+		if (!capturedAny && hdrBuf != null)
+		{
+			hdrBuf.Dispose();
+			hdrBuf = null;
+			hdrStride = 0;
+		}
+		return capturedAny;
 	}
 
 	internal static DirectGrab GrabDirect(int mode, bool fullAllMonitors, IntPtr ignoreHwnd, PxRect? activeOverlayLocalBox, bool includeCursor = false)
@@ -160,9 +298,18 @@ public sealed unsafe partial class Shot
 		IntPtr sdc = Win32.GetDC(IntPtr.Zero);
 		Win32.BitBlt(dib.Mdc, 0, 0, w, h, sdc, globalRc.X, globalRc.Y, Win32.SRCCOPY | Win32.CAPTUREBLT);
 		Win32.ReleaseDC(IntPtr.Zero, sdc);
+		Win32.GdiFlush();
+
+		bool keepHdr = App.TryInst?.Config.UseHdrSave ?? false;
+		CaptureHdrRegions(globalRc.X, globalRc.Y, w, h, (byte*) dib.Bits, dib.W * 4, keepHdr,
+			out RawBuf? hdrBuf, out int hdrStride, out float hdrSdrWhite);
 
 		if (includeCursor)
+		{
 			DrawCursorOnDc(dib.Mdc, globalRc.X, globalRc.Y, w, h);
+			if (hdrBuf != null)
+				HdrColor.BlendCursorOntoFp16(hdrBuf.Ptr, hdrStride, globalRc.X, globalRc.Y, w, h, hdrSdrWhite);
+		}
 		Win32.GdiFlush();
 
 		var raw = RawBuf.Rent(rawBytes);
@@ -202,7 +349,7 @@ public sealed unsafe partial class Shot
 		}
 
 		var meta = new NameFmt.CaptureMeta(w, h, winTitle, winProc, capTitle, capProc);
-		return new DirectGrab(raw, w, h, stride, globalRc, meta);
+		return new DirectGrab(raw, w, h, stride, globalRc, meta, hdrBuf, hdrStride, hdrSdrWhite);
 	}
 
 	public static Shot Capture(
@@ -220,10 +367,19 @@ public sealed unsafe partial class Shot
 		IntPtr sdc = Win32.GetDC(IntPtr.Zero);
 		Win32.BitBlt(fb.Mdc, 0, 0, vw, vh, sdc, vx, vy, Win32.SRCCOPY | Win32.CAPTUREBLT);
 		Win32.ReleaseDC(IntPtr.Zero, sdc);
+		Win32.GdiFlush();
+
+		bool keepHdr = App.TryInst?.Config.UseHdrSave ?? false;
+		CaptureHdrRegions(vx, vy, vw, vh, (byte*) fb.Bits, fb.Stride, keepHdr,
+			out RawBuf? hdrBuf, out int hdrStride, out float hdrSdrWhite);
 
 		// Draw cursor onto GDI DIB BEFORE in-place 64-bit alpha clamp so XOR cursors never punch 0x00 alpha holes
 		if (includeCursor)
+		{
 			DrawCursorOnDc(fb.Mdc, vx, vy, vw, vh);
+			if (hdrBuf != null)
+				HdrColor.BlendCursorOntoFp16(hdrBuf.Ptr, hdrStride, vx, vy, vw, vh, hdrSdrWhite);
+		}
 		Win32.GdiFlush();
 
 		// Stamp opaque 0xFF alpha in-place on the single shared section (zero copy!)
@@ -252,6 +408,9 @@ public sealed unsafe partial class Shot
 			Vx = vx, Vy = vy, W = vw, H = vh,
 			PixelStride = fb.Stride,
 			PixelData = fb.Bits,
+			HdrRaw = hdrBuf,
+			HdrStride = hdrStride,
+			HdrSdrWhite = hdrSdrWhite,
 			Bmp = bmp,
 			Mons = mons, SnapWins = wins,
 			ActiveTitle = actTitle,

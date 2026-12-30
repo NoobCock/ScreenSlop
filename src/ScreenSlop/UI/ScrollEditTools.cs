@@ -342,7 +342,10 @@ public partial class ScrollEditWin
 		int cw = rc.W, ch = rc.H;
 		IntPtr hMon = _shot.Mons.Count > 0 ? _shot.Mons[0].Handle : IntPtr.Zero;
 		byte* srcOrigin = _shot.PixelPtr + (long) rc.Y * _shot.PixelStride + (rc.X << 2);
-		_shot = Shot.FromStandalonePtr(srcOrigin, cw, ch, _shot.PixelStride, _shot.Vx + rc.X, _shot.Vy + rc.Y, EffScale(), hMon);
+		var croppedHdr = _shot.CropHdrCopy(rc, out int cHdrStride);
+		float sdrW = _shot.HdrSdrWhite;
+		_shot = Shot.FromStandalonePtr(srcOrigin, cw, ch, _shot.PixelStride, _shot.Vx + rc.X, _shot.Vy + rc.Y, EffScale(), hMon,
+			ownedHdr: croppedHdr, hdrStride: cHdrStride, hdrSdrWhite: sdrW);
 		foreach (var it in _items)
 			it.MoveBy(-rc.X, -rc.Y);
 
@@ -810,12 +813,20 @@ public partial class ScrollEditWin
 		var rc = ActiveExportRect();
 		var startRc = GetVisibleExportGlobalRect(rc);
 		var bmp = Exporter.RenderIndependentBitmap(_shot, rc, _items);
+		var hdr = Exporter.ExtractHdr(_shot, rc, _items, out int hdrStride, out float hdrSdrW);
 		var meta = _shot.BuildMeta(rc.W, rc.H, rc);
 
 		CloakAndHideImmediate();
 		if (App.TryInst != null)
 			Sfx.Play(App.TryInst.Config.SfxDone, App.TryInst.Config.SfxDoneVol);
-		StickerWin.Spawn(bmp, startRc, new Vector(0, -1), fromToast: true, meta: meta);
+		try
+		{
+			StickerWin.Spawn(bmp, startRc, new Vector(0, -1), fromToast: true, meta: meta, hdrRaw: hdr, hdrStride: hdrStride, hdrSdrWhite: hdrSdrW);
+		}
+		finally
+		{
+			hdr?.Dispose();
+		}
 		Close();
 	}
 

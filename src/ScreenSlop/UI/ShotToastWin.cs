@@ -136,7 +136,8 @@ internal sealed partial class ShotToastWin
 	internal static ToastItem? ShowToastFromRaw(
 		int mode, RawBuf raw, int srcW, int srcH, int srcStride,
 		PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta = null,
-		bool allowFlash = true, Action? onFirstFrame = null)
+		bool allowFlash = true, Action? onFirstFrame = null,
+		RawBuf? hdrRaw = null, int hdrStride = 0, float hdrSdrWhite = 1.0f)
 	{
 		if (mode is not (1 or 2) || globalRc.Empty)
 		{
@@ -152,17 +153,18 @@ internal sealed partial class ShotToastWin
 		}
 
 		if (disp.CheckAccess())
-			return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta, allowFlash, onFirstFrame);
+			return ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta, allowFlash, onFirstFrame, hdrRaw, hdrStride, hdrSdrWhite);
 
 		ToastItem? created = null;
-		disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta, allowFlash, onFirstFrame));
+		disp.Invoke(() => created = ShowRawCore(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, meta, allowFlash, onFirstFrame, hdrRaw, hdrStride, hdrSdrWhite));
 		return created;
 	}
 
 	private static ToastItem? ShowRawCore(
 		int mode, RawBuf raw, int srcW, int srcH, int srcStride,
 		PxRect globalRc, bool keepFullBmp, NameFmt.CaptureMeta? meta,
-		bool allowFlash, Action? onFirstFrame)
+		bool allowFlash, Action? onFirstFrame,
+		RawBuf? hdrRaw, int hdrStride, float hdrSdrWhite)
 	{
 		var pt = new Win32.POINT
 		{
@@ -183,7 +185,7 @@ internal sealed partial class ShotToastWin
 			Hosts[hMon] = host;
 		}
 		host.EnsureHwnd();
-		var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, mi, allowFlash, onFirstFrame);
+		var created = host.SpawnItemFromRaw(mode, raw, srcW, srcH, srcStride, globalRc, keepFullBmp, mi, allowFlash, onFirstFrame, hdrRaw, hdrStride, hdrSdrWhite);
 		if (created != null) created.Meta = meta;
 		return created;
 	}

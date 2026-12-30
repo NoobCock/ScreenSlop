@@ -484,15 +484,53 @@ internal sealed partial class StickerWin
 		Exporter.CopyBitmapToClipboard(ExtractVisibleCroppedBitmap());
 	}
 
+	private unsafe RawBuf? ExtractVisibleCroppedHdr(out int outStride)
+	{
+		outStride = 0;
+		if (_hdrRaw == null || _hdrRaw.Handle == IntPtr.Zero || _hdrStride <= 0)
+			return null;
+
+		int x = Math.Clamp((int) Math.Round(_crop.X), 0, Math.Max(0, _imgPxW - 1));
+		int y = Math.Clamp((int) Math.Round(_crop.Y), 0, Math.Max(0, _imgPxH - 1));
+		int w = Math.Clamp((int) Math.Round(_crop.Width), 1, _imgPxW - x);
+		int h = Math.Clamp((int) Math.Round(_crop.Height), 1, _imgPxH - y);
+
+		if (x == 0 && y == 0 && w == _imgPxW && h == _imgPxH)
+		{
+			outStride = _hdrStride;
+			return _hdrRaw.AddRef();
+		}
+
+		outStride = w * 8;
+		long bytes = (long) h * outStride;
+		if (bytes <= 0 || bytes > int.MaxValue) return null;
+		var dst = RawBuf.Rent((int) bytes);
+		byte* sBase = _hdrRaw.Ptr;
+		byte* dBase = dst.Ptr;
+		for (int row = 0; row < h; row++)
+			Buffer.MemoryCopy(sBase + (long) (y + row) * _hdrStride + (long) x * 8, dBase + (long) row * outStride, outStride, outStride);
+		return dst;
+	}
+
 	private void EditStickerInBuiltIn()
 	{
 		CloseContextMenu();
 		FinishSettlingMeshImmediate();
 		var cropped = ExtractVisibleCroppedBitmap();
+		var croppedHdr = ExtractVisibleCroppedHdr(out int hdrStride);
+		float sdrW = _hdrSdrWhite;
 		var rc = GetVisibleCardGlobalPx();
 		bool hasRim = _borderDip > 0;
 		_stage.IsHitTestVisible = false;
-		ScrollEditWin.OpenFromBitmap(cropped, rc, launchFromGlobalPx: rc, fromWhiteRim: hasRim, onFirstFrame: CloseImmediate);
+		try
+		{
+			ScrollEditWin.OpenFromBitmap(cropped, rc, launchFromGlobalPx: rc, fromWhiteRim: hasRim, onFirstFrame: CloseImmediate,
+				hdrRaw: croppedHdr, hdrStride: hdrStride, hdrSdrWhite: sdrW);
+		}
+		finally
+		{
+			croppedHdr?.Dispose();
+		}
 	}
 
 	private async void SaveStickerAs()
@@ -500,6 +538,7 @@ internal sealed partial class StickerWin
 		CloseContextMenu();
 		var cfg = App.Inst.Config;
 		var cropped = ExtractVisibleCroppedBitmap();
+		var croppedHdr = ExtractVisibleCroppedHdr(out int hdrStride);
 		var effMeta = _meta is { } m
 			? m with { Width = cropped.PixelWidth, Height = cropped.PixelHeight }
 			: new NameFmt.CaptureMeta(cropped.PixelWidth, cropped.PixelHeight, "", "");
@@ -512,8 +551,15 @@ internal sealed partial class StickerWin
 		if (wasTop && Hwnd != IntPtr.Zero)
 			Win32.SetWindowPos(Hwnd, Win32.HWND_TOPMOST, 0, 0, 0, 0, Win32.SWP_NOMOVE | Win32.SWP_NOSIZE | Win32.SWP_NOACTIVATE);
 
-		if (!string.IsNullOrWhiteSpace(path))
-			await Exporter.SaveBitmapToPathAsync(cropped, path, cfg);
+		try
+		{
+			if (!string.IsNullOrWhiteSpace(path))
+				await Exporter.SaveBitmapToPathAsync(cropped, path, cfg, croppedHdr, hdrStride);
+		}
+		finally
+		{
+			croppedHdr?.Dispose();
+		}
 	}
 
 	private void SyncIslandStateVisuals()

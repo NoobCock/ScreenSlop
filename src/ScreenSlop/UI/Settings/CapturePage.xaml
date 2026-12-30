@@ -120,4 +120,25 @@
 			<CheckBox x:Name="SwCapCursor" Grid.Column="1" Style="{StaticResource FluentSwitch}" />
 		</Grid>
 	</Border>
+
+	<Border x:Name="CardHdrMode" Style="{StaticResource SettingCard}" Visibility="Collapsed" ClipToBounds="True"
+			Tag="HDR 截图模式 高对比度 像素 色调映射 过曝 hdr capture mode tonemapping pq avif high contrast">
+		<Grid>
+			<Grid.ColumnDefinitions>
+				<ColumnDefinition Width="*" />
+				<ColumnDefinition Width="Auto" />
+			</Grid.ColumnDefinitions>
+			<StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+				<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE706;" FontSize="16"
+						   Width="18" TextAlignment="Center"
+						   Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" Margin="0,0,12,0" />
+				<TextBlock x:Name="LblHdrMode" Text="HDR 截图模式" FontSize="14"
+						   Foreground="{DynamicResource TextFillColorPrimaryBrush}" VerticalAlignment="Center" />
+			</StackPanel>
+			<ComboBox x:Name="CmbHdrMode" Grid.Column="1" Width="172" VerticalAlignment="Center">
+				<ComboBoxItem x:Name="ItmHdrToneMap" Content="自动 ToneMapping" />
+				<ComboBoxItem x:Name="ItmHdrSave" Content="高对比度像素保存" />
+			</ComboBox>
+		</Grid>
+	</Border>
 </local:SettingsPage>
