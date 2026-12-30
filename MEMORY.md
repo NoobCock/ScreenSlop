@@ -6,7 +6,14 @@
 - 注释极简，不写俏皮话。
 - 界面动画统一 MD3 曲线，改动画前先确认，别擅自改用户已认可的时长。
 - 设置页确认框用主窗口内的 `ConfirmAsync` 和 Fluent 主题的 ContentDialog 资源，支持键盘确认和取消。
-- 不覆盖 `%AppData%\ScreenSlop\config.json`。
+- “外观”包含语言、主题、动画和预览卡片设置。“常规”只放启动和更新。
+- 更新确认框只提示新版和重启。文案不重复用户本来就预期的行为。
+- 配置在 `ScreenSlop.exe` 同目录的 `config.json`。首次启动无本地配置时读取旧版 `%AppData%\ScreenSlop\config.json`，旧文件只读。
+
+## Windows 分发
+- 只构建 Win64 安装包和便携 ZIP，均使用 .NET 10 Desktop Runtime x64。安装版缺少运行时才从微软下载，便携版要求电脑已安装运行时。
+- 本地和 GitHub Actions 统一执行 `packaging/Build.ps1`。发布标签 `vX.Y.Z`，GitHub Releases 正式版用同次构建的安装包、便携 ZIP、`update.json`。
+- 启动后定期检查更新，用户确认后下载。安装版和便携版共用更新包，便携升级不创建卸载项或快捷方式。
 
 ## HDR 截图（2026-12-25 确认）
 - 任一显示器开启 HDR 时，Capture 页显示「HDR 截图模式」，系统切换 HDR 时实时显示/隐藏；默认「自动 ToneMapping」。

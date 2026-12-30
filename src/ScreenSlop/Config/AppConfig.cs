@@ -1,7 +1,6 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text.Json;
 using Microsoft.Win32;
 
 using ScreenSlop.Native;
@@ -23,7 +22,7 @@ public enum ToastAct
 }
 
 // 0=LeftClick, 1=RightClick, 2=MiddleClick, 3=PullUp, 4=PullDown, 5=PullLeft, 6=PullRight
-public sealed class AppConfig
+public sealed partial class AppConfig
 {
 	public KeyBind HkRegion { get; set; } = new() { Mods = Win32.MOD_CONTROL | Win32.MOD_SHIFT, Vk = 'A' };
 	public KeyBind HkFull { get; set; } = new() { Mods = 0, Vk = 0x2C }; // PrintScreen
@@ -96,6 +95,7 @@ public sealed class AppConfig
 	public bool ExcludeShotAnim { get; set; } = true;
 	public bool StartMinimized { get; set; } = false;
 	public bool AutoStart { get; set; } = false;
+	public bool CheckForUpdates { get; set; } = true;
 	public bool NotifyOnSave { get; set; } = false;
 
 	public string SfxShutter { get; set; } = ""; // "" = None, "sharex.wav" = embedded preset, or full file path
@@ -110,12 +110,6 @@ public sealed class AppConfig
 	public int MosaicBlock { get; set; } = 12;
 	public int MosaicKind { get; set; } = 0; // 0=Pixel, 1=Gaussian, 2=Smudge
 	public bool MosaicRectMode { get; set; } = false;
-
-	public static string FilePath => Path.Combine(
-		Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-		"ScreenSlop", "config.json");
-
-	private static readonly JsonSerializerOptions JsonOpts = new() { WriteIndented = true };
 
 	public static int GetPrimaryHalfHeightPx()
 	{
@@ -204,49 +198,6 @@ public sealed class AppConfig
 		for (int i = 0; i < 7; i++)
 			if (GetGestureAct(i) == target) return true;
 		return false;
-	}
-
-	public static AppConfig Load()
-	{
-		try
-		{
-			if (File.Exists(FilePath))
-			{
-				string json = File.ReadAllText(FilePath);
-				var c = JsonSerializer.Deserialize<AppConfig>(json, JsonOpts);
-				if (c != null)
-				{
-					bool dirty = c.ClampPreviewSizes(out _);
-					c.StickerBorderSize = Math.Clamp(c.StickerBorderSize, 0, 16);
-					c.SfxShutterVol = Math.Clamp(c.SfxShutterVol, 0, 100);
-					c.SfxDoneVol = Math.Clamp(c.SfxDoneVol, 0, 100);
-					int normHdr = c.ImgFormat == 3 ? Math.Clamp(c.HdrMode, 0, 1) : 0;
-					if (normHdr != c.HdrMode)
-					{
-						c.HdrMode = normHdr;
-						dirty = true;
-					}
-					if (dirty)
-						c.Save();
-					return c;
-				}
-			}
-		}
-		catch { /* fuck off broken json */ }
-		var fresh = new AppConfig();
-		fresh.ClampPreviewSizes(out _);
-		return fresh;
-	}
-
-	public void Save()
-	{
-		try
-		{
-			string? dir = Path.GetDirectoryName(FilePath);
-			if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-			File.WriteAllText(FilePath, JsonSerializer.Serialize(this, JsonOpts));
-		}
-		catch { }
 	}
 
 	public void SyncAutoStart()

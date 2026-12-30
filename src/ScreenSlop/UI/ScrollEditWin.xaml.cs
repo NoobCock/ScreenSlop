@@ -32,6 +32,7 @@ public partial class ScrollEditWin : Window
 {
 	private const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20;
 	private static readonly List<ScrollEditWin> OpenWindows = new();
+	internal static bool HasOpenWindows => OpenWindows.Count != 0;
 	private static readonly int[] ZoomSnaps = [10, 25, 33, 50, 67, 75, 100, 125, 150, 200, 300, 400];
 
 	private static readonly SolidColorBrush CropDimBrush = Frozen(Color.FromArgb(132, 0, 0, 0));

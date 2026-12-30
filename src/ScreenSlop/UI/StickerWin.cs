@@ -317,6 +317,8 @@ internal sealed partial class StickerWin
 		win.PresentDirectWithWobble(startGlobalPx, pullVec, fromToast);
 	}
 
+	internal static bool HasStickers => Active.Count != 0;
+
 	public static void CloseAll()
 	{
 		foreach (var s in Active.ToArray())

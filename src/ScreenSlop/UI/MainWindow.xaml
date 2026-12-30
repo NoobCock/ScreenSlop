@@ -62,11 +62,19 @@
 						</StackPanel>
 					</RadioButton>
 
-					<RadioButton x:Name="NavGeneral" Style="{StaticResource NavPillBtn}" GroupName="Nav"
+					<RadioButton x:Name="NavAppearance" Style="{StaticResource NavPillBtn}" GroupName="Nav"
 								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
 						<StackPanel Orientation="Horizontal">
 							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE790;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
-							<TextBlock x:Name="TxtNavGeneral" Text="外观与常规" Margin="13,0,0,0" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavAppearance" Text="外观" Margin="13,0,0,0" VerticalAlignment="Center" />
+						</StackPanel>
+					</RadioButton>
+
+					<RadioButton x:Name="NavGeneral" Style="{StaticResource NavPillBtn}" GroupName="Nav"
+								 ToolTipService.InitialShowDelay="220" Checked="OnNavChecked">
+						<StackPanel Orientation="Horizontal">
+							<TextBlock FontFamily="{StaticResource FluentIcons}" Text="&#xE713;" Width="15" TextAlignment="Center" FontSize="15" VerticalAlignment="Center" />
+							<TextBlock x:Name="TxtNavGeneral" Text="常规" Margin="13,0,0,0" VerticalAlignment="Center" />
 						</StackPanel>
 					</RadioButton>
 				</StackPanel>
@@ -182,6 +190,9 @@
 				</ScrollViewer>
 				<ScrollViewer x:Name="ViewOutput" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
 					<settings:OutputPage x:Name="OutputSettings" />
+				</ScrollViewer>
+				<ScrollViewer x:Name="ViewAppearance" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+					<settings:AppearancePage x:Name="AppearanceSettings" />
 				</ScrollViewer>
 				<ScrollViewer x:Name="ViewGeneral" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
 					<settings:GeneralPage x:Name="GeneralSettings" />

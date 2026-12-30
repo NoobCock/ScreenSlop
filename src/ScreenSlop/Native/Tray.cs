@@ -53,7 +53,7 @@ internal sealed class Tray : IDisposable
 	public void HandleTrayMsg(IntPtr lParam)
 	{
 		int ev = (int) (lParam.ToInt64() & 0xFFFF);
-		if (ev == Win32.WM_LBUTTONUP)
+		if (ev == Win32.WM_LBUTTONUP || (ev == 0x405 /* NIN_BALLOONUSERCLICK */ && App.Inst.UpdateOfferPending))
 			App.Inst.ShowMain();
 		else if (ev is Win32.WM_RBUTTONUP or Win32.WM_CONTEXTMENU)
 			ShowPopup();

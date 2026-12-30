@@ -29,19 +29,21 @@ public partial class MainWindow : Window
 	public MainWindow()
 	{
 		InitializeComponent();
-		_views = [ViewCapture, ViewAnnot, ViewHotkeys, ViewOutput, ViewGeneral];
-		_navs = [NavCapture, NavAnnot, NavHotkeys, NavOutput, NavGeneral];
-		_navTexts = [TxtNavCapture, TxtNavAnnot, TxtNavHotkeys, TxtNavOutput, TxtNavGeneral];
+		_views = [ViewCapture, ViewAnnot, ViewHotkeys, ViewOutput, ViewAppearance, ViewGeneral];
+		_navs = [NavCapture, NavAnnot, NavHotkeys, NavOutput, NavAppearance, NavGeneral];
+		_navTexts = [TxtNavCapture, TxtNavAnnot, TxtNavHotkeys, TxtNavOutput, TxtNavAppearance, TxtNavGeneral];
 
 		var c = App.Inst.Config;
 		CaptureSettings.Init(c);
 		AnnotationSettings.Init(c);
 		HotkeySettings.Init(c);
 		OutputSettings.Init(c);
+		AppearanceSettings.Init(c);
 		GeneralSettings.Init(c);
 
 		Loaded += (_, _) => MoveNavPill(_navs[_curIdx], animate: false);
 		Activated += (_, _) => CaptureSettings.RefreshHdrVisibility(animate: true);
+		Activated += (_, _) => Dispatcher.InvokeAsync(App.Inst.OfferOnActivate);
 		Deactivated += (_, _) => HotkeySettings.CancelRec();
 		BtnToggleNav.Click += (_, _) => ToggleNav();
 		InitSearch();
@@ -51,14 +53,24 @@ public partial class MainWindow : Window
 	}
 
 	public void SyncHotkeyBadges() => HotkeySettings.SyncHotkeyBadges();
+	internal void ShowUpdateProgress()
+	{
+		if (!GeneralSettings.BtnUpdate.IsVisible)
+		{
+			if (NavGeneral.IsChecked == true) OnNavClickedMaybeSameTab(NavGeneral, new RoutedEventArgs());
+			else NavGeneral.IsChecked = true;
+		}
+		Dispatcher.InvokeAsync(() => GeneralSettings.BtnUpdate.BringIntoView());
+	}
+
 	public void OnDisplayMetricsChanged()
 	{
-		GeneralSettings.OnDisplayMetricsChanged();
+		AppearanceSettings.OnDisplayMetricsChanged();
 		CaptureSettings.RefreshHdrVisibility(animate: true);
 	}
 	internal void SyncImgFormatFromConfig() => OutputSettings.SyncImgFormatFromConfig();
 	internal void SyncHdrModeFromConfig() => CaptureSettings.SyncHdrModeFromConfig();
-	public void SyncGestureExternalText(int gestureIdx, string path) => GeneralSettings.SyncGestureExternalText(gestureIdx, path);
+	public void SyncGestureExternalText(int gestureIdx, string path) => AppearanceSettings.SyncGestureExternalText(gestureIdx, path);
 	public void OnThemeChanged() => AnnotationSettings.ApplyTheme();
 
 	private void CancelPageInput()
@@ -73,12 +85,14 @@ public partial class MainWindow : Window
 		TxtNavAnnot.Text = Locale.Text("标注与工具", "Annotations");
 		TxtNavHotkeys.Text = Locale.Text("快捷键", "Hotkeys");
 		TxtNavOutput.Text = Locale.Text("输出与保存", "Output & Save");
-		TxtNavGeneral.Text = Locale.Text("外观与常规", "General");
+		TxtNavAppearance.Text = Locale.Text("外观", "Appearance");
+		TxtNavGeneral.Text = Locale.Text("常规", "General");
 
 		CaptureSettings.ApplyLang();
 		AnnotationSettings.ApplyLang();
 		HotkeySettings.ApplyLang();
 		OutputSettings.ApplyLang();
+		AppearanceSettings.ApplyLang();
 		GeneralSettings.ApplyLang();
 		ApplySearchLang();
 		SyncNavTooltips();

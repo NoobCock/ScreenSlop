@@ -16,7 +16,7 @@ internal static class Program
 	public static void Main(string[] args)
 	{
 		CmdArgs = args;
-		WakeMsg = Win32.RegisterWindowMessage("ScreenSlop_WakeUp_v3");
+		WakeMsg = Win32.RegisterWindowMessage("ScreenSlop_WakeUp");
 		_mtx = new Mutex(true, @"Local\ScreenSlop_Mtx", out bool fresh);
 		if (!fresh)
 		{

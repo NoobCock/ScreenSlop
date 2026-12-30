@@ -79,13 +79,18 @@ public partial class App : Application
 
 		CreateMsgHost();
 		TrayIcon = new Tray(MsgHwnd);
+		if (Config.StorageError) NotifyUser(AppConfig.StorageErrorText);
+		if (Installed && Config.AutoStart) Config.SyncAutoStart();
+		_ = Task.Run(Updates.UpdatePackage.CleanCache);
+		_updateTimer.Tick += OnUpdateTimer;
+		ScheduleUpdates();
 		RefreshHotkeys();
 		Sfx.SyncActiveSpecs(Config.SfxShutter, Config.SfxDone);
 
 		_idleTrimTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
 		_idleTrimTimer.Tick += (_, _) => RunIdleTrim();
 
-		bool startHidden = Program.CmdArgs.Contains("--tray") || Config.StartMinimized;
+		bool startHidden = !Program.CmdArgs.Contains("--show") && (Program.CmdArgs.Contains("--tray") || Config.StartMinimized);
 		if (!startHidden)
 			ShowMain();
 	}
@@ -378,6 +383,8 @@ public partial class App : Application
 	{
 		if (Exiting) return;
 		Exiting = true;
+		_updateTimer.Stop();
+		_updateRequest?.Cancel();
 		_idleTrimTimer?.Stop();
 		SystemEvents.UserPreferenceChanged -= OnSysPrefChanged;
 		SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged;

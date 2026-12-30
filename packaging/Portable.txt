@@ -1,0 +1,15 @@
+ScreenSlop for Windows x64
+
+Extract the entire archive into a writable folder. Run ScreenSlop.exe.
+Requires Microsoft .NET 10 Desktop Runtime (x64).
+https://dotnet.microsoft.com/download/dotnet/10.0
+
+Settings are stored next to ScreenSlop.exe in config.json. Keep this file
+when moving or updating your copy. The in-app updater keeps it portable.
+
+ScreenSlop 便携版
+
+请将压缩包解压到可写目录，运行 ScreenSlop.exe。
+需要 Microsoft .NET 10 桌面运行时（x64），下载地址见上方。
+配置保存在程序旁的 config.json。移动或更新时请保留该文件。
+通过程序内的更新功能升级后仍为便携版。

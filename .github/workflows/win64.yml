@@ -1,0 +1,75 @@
+{
+	"name": "Win64",
+	"on": {
+		"push": {
+			"branches": [
+				"master"
+			],
+			"tags": [
+				"v*"
+			]
+		},
+		"workflow_dispatch": {}
+	},
+	"permissions": {
+		"contents": "read"
+	},
+	"jobs": {
+		"build": {
+			"runs-on": "windows-2025",
+			"steps": [
+				{
+					"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+					"with": {
+						"persist-credentials": false
+					}
+				},
+				{
+					"uses": "actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73",
+					"with": {
+						"dotnet-version": "10.0.x"
+					}
+				},
+				{
+					"name": "Build the Win64 installer and portable ZIP",
+					"shell": "pwsh",
+					"run": "if ($env:GITHUB_REF_TYPE -eq 'tag') { if ($env:GITHUB_REF_NAME -cnotmatch '^v[0-9]+\\.[0-9]+\\.[0-9]+$') { throw 'Expected vX.Y.Z' }; ./packaging/Build.ps1 -Version $env:GITHUB_REF_NAME.Substring(1) } else { ./packaging/Build.ps1 }"
+				},
+				{
+					"uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+					"with": {
+						"name": "ScreenSlop-win64",
+						"path": "publish/dist/*/*",
+						"if-no-files-found": "error",
+						"compression-level": 0
+					}
+				}
+			]
+		},
+		"draft": {
+			"if": "github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')",
+			"needs": "build",
+			"permissions": {
+				"actions": "read",
+				"contents": "write"
+			},
+			"runs-on": "windows-2025",
+			"steps": [
+				{
+					"name": "Download verified build output",
+					"env": {
+						"GH_TOKEN": "${{ github.token }}"
+					},
+					"run": "gh run download \"$env:GITHUB_RUN_ID\" --repo \"$env:GITHUB_REPOSITORY\" --name ScreenSlop-win64 --dir assets"
+				},
+				{
+					"name": "Create a draft release",
+					"env": {
+						"GH_TOKEN": "${{ github.token }}"
+					},
+					"run": "$files = (Get-ChildItem ./assets -Recurse -File).FullName; if ($files.Count -ne 3) { throw 'Missing release files' }; gh release create \"$env:GITHUB_REF_NAME\" --repo \"$env:GITHUB_REPOSITORY\" --verify-tag --draft --title \"ScreenSlop $env:GITHUB_REF_NAME\" @files"
+				}
+			]
+		}
+	}
+}
