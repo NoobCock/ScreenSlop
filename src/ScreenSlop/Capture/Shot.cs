@@ -397,9 +397,22 @@ public sealed unsafe partial class Shot
 		var mons = GrabMonitors(vx, vy, vw, vh);
 		var wins = GrabWindows(vx, vy, vw, vh, mons, excludeSnapHwnds, prioritySnapRects);
 
+		var sbFg = new System.Text.StringBuilder(64);
 		IntPtr fg = Win32.GetForegroundWindow();
-		if (excludeSnapHwnds != null && excludeSnapHwnds.Contains(fg))
-			fg = wins.Count > 0 ? wins[0].Hwnd : IntPtr.Zero;
+		if (fg == IntPtr.Zero || (excludeSnapHwnds != null && excludeSnapHwnds.Contains(fg)) || !IsEligibleDesktopWindow(fg, sbFg))
+		{
+			fg = IntPtr.Zero;
+			for (int i = 0; i < wins.Count; i++)
+			{
+				IntPtr wh = wins[i].Hwnd;
+				if (wh == IntPtr.Zero) continue;
+				sbFg.Clear();
+				Win32.GetClassName(wh, sbFg, sbFg.Capacity);
+				if (IsTaskbarClass(sbFg.ToString())) continue;
+				fg = wh;
+				break;
+			}
+		}
 		var (actTitle, actProc) = Win32.ReadWindowMeta(fg);
 
 		return new Shot

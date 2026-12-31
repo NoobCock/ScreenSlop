@@ -462,9 +462,10 @@ public partial class OverlayWin : Window
 		CommitInlineText();
 		var shot = _shot;
 		var sel = _sel;
+		var selHwnd = _selHwnd;
 		var items = _items.ToList();
 		HideImmediate();
-		await Exporter.DirectOutputAsync(shot, sel, items, App.Inst.Config);
+		await Exporter.DirectOutputAsync(shot, sel, items, App.Inst.Config, hintHwnd: selHwnd);
 		Disengage();
 	}
 
@@ -495,10 +496,11 @@ public partial class OverlayWin : Window
 		CommitInlineText();
 		var shot = _shot;
 		var sel = _sel;
+		var selHwnd = _selHwnd;
 		var items = _items.ToList();
 		HideImmediate();
 
-		await Exporter.QuickSaveOutputAsync(shot, sel, items, App.Inst.Config);
+		await Exporter.QuickSaveOutputAsync(shot, sel, items, App.Inst.Config, hintHwnd: selHwnd);
 		Disengage();
 	}
 
@@ -523,9 +525,10 @@ public partial class OverlayWin : Window
 
 		var shot = _shot;
 		var sel = _sel;
+		var selHwnd = _selHwnd;
 		var items = _items.ToList();
 		HideImmediate();
-		await Exporter.SaveAsOutputAsync(shot, sel, items, path, cfg);
+		await Exporter.SaveAsOutputAsync(shot, sel, items, path, cfg, hintHwnd: selHwnd);
 		Disengage();
 	}
 }

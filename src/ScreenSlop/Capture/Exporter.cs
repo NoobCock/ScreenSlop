@@ -201,7 +201,8 @@ public static class Exporter
 
 	public static async Task SaveAsOutputAsync(
 		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, string path, AppConfig cfg,
-		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null,
+		IntPtr hintHwnd = default)
 	{
 		if (rc.Empty)
 		{
@@ -222,7 +223,7 @@ public static class Exporter
 			var globalRc = toastOriginOverride.Empty
 				? new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H)
 				: toastOriginOverride;
-			var meta = shot.BuildMeta(w, h, rc);
+			var meta = shot.BuildMeta(w, h, rc, hintHwnd);
 			toast = ShotToastWin.ShowToastFromRaw(
 				cfg.ShotAnim, raw, w, h, stride, globalRc,
 				keepFullBmp: NeedFullToastBmp(cfg, true, ext), meta: meta,
@@ -265,20 +266,23 @@ public static class Exporter
 
 	public static Task QuickSaveOutputAsync(
 		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg,
-		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null,
+		IntPtr hintHwnd = default)
 		=> RunRegionOutputAsync(shot, rc, items, cfg, doCopy: cfg.AutoCopy, doSave: true, notifyClipWhenUnsaved: false,
-			allowFlash: allowFlash, toastOriginOverride: toastOriginOverride, onToastFirstFrame: onToastFirstFrame);
+			allowFlash: allowFlash, toastOriginOverride: toastOriginOverride, onToastFirstFrame: onToastFirstFrame, hintHwnd: hintHwnd);
 
 	public static Task DirectOutputAsync(
 		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg,
-		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null,
+		IntPtr hintHwnd = default)
 		=> RunRegionOutputAsync(shot, rc, items, cfg, doCopy: cfg.AutoCopy || !cfg.AutoSave, doSave: cfg.AutoSave, notifyClipWhenUnsaved: true,
-			allowFlash: allowFlash, toastOriginOverride: toastOriginOverride, onToastFirstFrame: onToastFirstFrame);
+			allowFlash: allowFlash, toastOriginOverride: toastOriginOverride, onToastFirstFrame: onToastFirstFrame, hintHwnd: hintHwnd);
 
 	private static Task RunRegionOutputAsync(
 		Shot shot, PxRect rc, IReadOnlyList<AnnItem> items, AppConfig cfg,
 		bool doCopy, bool doSave, bool notifyClipWhenUnsaved,
-		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null)
+		bool allowFlash = true, PxRect toastOriginOverride = default, Action? onToastFirstFrame = null,
+		IntPtr hintHwnd = default)
 	{
 		if (rc.Empty)
 		{
@@ -291,7 +295,7 @@ public static class Exporter
 		var globalRc = toastOriginOverride.Empty
 			? new PxRect(shot.Vx + rc.X, shot.Vy + rc.Y, rc.W, rc.H)
 			: toastOriginOverride;
-		var meta = shot.BuildMeta(w, h, rc);
+		var meta = shot.BuildMeta(w, h, rc, hintHwnd);
 		return DispatchRawOutput(raw, w, h, stride, globalRc, meta, cfg, doCopy, doSave, notifyClipWhenUnsaved, allowFlash, onToastFirstFrame, hdrRaw, hdrStride, hdrSdrWhite);
 	}
 

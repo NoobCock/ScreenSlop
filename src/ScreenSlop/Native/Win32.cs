@@ -90,9 +90,11 @@ internal static class Win32
 	public const int GWL_EXSTYLE = -20;
 	public const int GWL_STYLE = -16;
 	public const long WS_POPUP = 0x80000000L;
+	public const long WS_EX_TOPMOST = 0x00000008L;
 	public const long WS_EX_TOOLWINDOW = 0x00000080L;
 	public const long WS_EX_TRANSPARENT = 0x00000020L;
 	public const long WS_EX_LAYERED = 0x00080000L;
+	public const long WS_EX_NOREDIRECTIONBITMAP = 0x00200000L;
 	public const long WS_EX_NOACTIVATE = 0x08000000L;
 	public const uint LWA_ALPHA = 0x2;
 	public const uint WDA_NONE = 0x00000000;
@@ -369,7 +371,9 @@ internal static class Win32
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
 	[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowTextLength(IntPtr hWnd);
 	public const uint GW_HWNDPREV = 3;
+	public const uint GW_OWNER = 4;
 	[DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr hWnd, uint uCmd);
+	[DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr hWndParent, EnumWindowsProc lpEnumFunc, IntPtr lParam);
 	[DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 	[DllImport("user32.dll")] public static extern bool RegisterHotKey(IntPtr hWnd, int id, uint fsModifiers, uint vk);
 	[DllImport("user32.dll")] public static extern bool UnregisterHotKey(IntPtr hWnd, int id);
@@ -567,19 +571,25 @@ internal static class Win32
 			_ = GetWindowThreadProcessId(hwnd, out uint pid);
 			if (pid != 0)
 			{
-				IntPtr hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
-				if (hp != IntPtr.Zero)
+				proc = ReadProcessName(pid);
+				if (proc.Equals("ApplicationFrameHost", StringComparison.OrdinalIgnoreCase))
 				{
-					try
+					uint childPid = 0;
+					EnumChildWindows(hwnd, (ch, lParam) =>
 					{
-						var sb = new StringBuilder(260);
-						uint sz = (uint) sb.Capacity;
-						if (QueryFullProcessImageNameW(hp, 0, sb, ref sz) && sz > 0)
-							proc = System.IO.Path.GetFileNameWithoutExtension(sb.ToString(0, (int) sz)) ?? "";
-					}
-					finally
+						_ = GetWindowThreadProcessId(ch, out uint cpid);
+						if (cpid != 0 && cpid != pid)
+						{
+							childPid = cpid;
+							return false;
+						}
+						return true;
+					}, IntPtr.Zero);
+					if (childPid != 0)
 					{
-						CloseHandle(hp);
+						string realProc = ReadProcessName(childPid);
+						if (!string.IsNullOrEmpty(realProc))
+							proc = realProc;
 					}
 				}
 			}
@@ -587,6 +597,24 @@ internal static class Win32
 		catch { }
 
 		return (title, proc);
+	}
+
+	private static string ReadProcessName(uint pid)
+	{
+		IntPtr hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+		if (hp == IntPtr.Zero) return "";
+		try
+		{
+			var sb = new StringBuilder(260);
+			uint sz = (uint) sb.Capacity;
+			if (QueryFullProcessImageNameW(hp, 0, sb, ref sz) && sz > 0)
+				return System.IO.Path.GetFileNameWithoutExtension(sb.ToString(0, (int) sz)) ?? "";
+		}
+		finally
+		{
+			CloseHandle(hp);
+		}
+		return "";
 	}
 
 	public static uint GetUserIdleMilliseconds()
