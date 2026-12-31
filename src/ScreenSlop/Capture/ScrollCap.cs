@@ -342,14 +342,14 @@ internal static class ScrollCap
 				if (pHdr != null)
 				{
 					byte* dstFp16Sub = pHdr + (long) dstY * hdrStride + (long) dstX * 8;
-					if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, dstFp16Sub, hdrStride, out float maxNits))
+					if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, dstFp16Sub, hdrStride, out float maxNits, out _))
 						HdrColor.ToneMapFp16ToBgra(dstFp16Sub, inter.W, inter.H, hdrStride, dstBgraSub, stride, m.SdrWhiteScRgb, maxNits);
 				}
 				else
 				{
 					int tmpStride = inter.W * 8;
 					using var tmpFp16 = RawBuf.Rent(inter.H * tmpStride);
-					if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, tmpFp16.Ptr, tmpStride, out float maxNits))
+					if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, tmpFp16.Ptr, tmpStride, out float maxNits, out _))
 						HdrColor.ToneMapFp16ToBgra(tmpFp16.Ptr, inter.W, inter.H, tmpStride, dstBgraSub, stride, m.SdrWhiteScRgb, maxNits);
 				}
 			}

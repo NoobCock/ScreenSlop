@@ -50,6 +50,7 @@ internal static unsafe class HdrDisplay
 		public int DeskW, DeskH;
 		public float MaxNits;
 		public bool HasCachedFrame;
+		public bool HwCursorVisible;
 
 		public void Dispose()
 		{
@@ -58,6 +59,7 @@ internal static unsafe class HdrDisplay
 			Win32.ComRelease(ref Context);
 			Win32.ComRelease(ref Device);
 			HasCachedFrame = false;
+			HwCursorVisible = false;
 		}
 	}
 
@@ -182,13 +184,16 @@ internal static unsafe class HdrDisplay
 	public static void TrimIdle() => InvalidateCache();
 
 	// Captures monitor region (subX, subY, subW, subH in monitor-local desktop coords) into dstFp16 (8 bytes/px, R16G16B16A16_FLOAT).
+	// cursorBaked is true when DWM software-composited the mouse pointer directly into the desktop texture (DXGI PointerPosition.Visible == 0).
 	public static bool TryCaptureMonitorFp16(
 		string deviceName,
 		int subX, int subY, int subW, int subH,
 		byte* dstFp16, int dstStride,
-		out float maxNits)
+		out float maxNits,
+		out bool cursorBaked)
 	{
 		maxNits = 1000.0f;
+		cursorBaked = false;
 		if (string.IsNullOrEmpty(deviceName) || subW <= 0 || subH <= 0 || dstFp16 == null)
 			return false;
 
@@ -207,6 +212,7 @@ internal static unsafe class HdrDisplay
 				if (hr >= 0 && CopyStagingSubRectToFp16(slot, subX, subY, subW, subH, dstFp16, dstStride))
 				{
 					maxNits = slot.MaxNits > 80.0f ? slot.MaxNits : 1000.0f;
+					cursorBaked = !slot.HwCursorVisible;
 					return true;
 				}
 
@@ -358,24 +364,46 @@ internal static unsafe class HdrDisplay
 
 	private static int AcquireIntoStaging(DuplSlot slot)
 	{
-		long deadline = Environment.TickCount64 + (slot.HasCachedFrame ? 8 : 160);
-		do
+		bool wasWarm = slot.HasCachedFrame;
+		if (!wasWarm)
 		{
-			long remaining = deadline - Environment.TickCount64;
-			if (remaining <= 0) return slot.HasCachedFrame ? 0 : DXGI_ERROR_WAIT_TIMEOUT;
-			int hr = AcquireOnce(slot, (uint) remaining);
-			if (hr == DXGI_ERROR_WAIT_TIMEOUT && slot.HasCachedFrame) return 0;
-			if (hr < 0) return hr;
+			long deadline = Environment.TickCount64 + 160;
+			while (!slot.HasCachedFrame)
+			{
+				long remaining = deadline - Environment.TickCount64;
+				if (remaining <= 0) return DXGI_ERROR_WAIT_TIMEOUT;
+				int hr = AcquireOnce(slot, (uint) remaining, out _);
+				if (hr < 0) return hr;
+			}
 		}
-		while (!slot.HasCachedFrame);
 
-		// Pick up a newer desktop image queued while the first one was being copied.
-		int next = AcquireOnce(slot, 0);
-		return next == DXGI_ERROR_WAIT_TIMEOUT ? 0 : next;
+		// Drain any queued pointer-only or desktop updates so Staging holds the freshest frame.
+		bool gotFreshDesktop = !wasWarm;
+		for (int i = 0; i < 16; i++)
+		{
+			int hr = AcquireOnce(slot, 0, out bool updated);
+			if (hr == DXGI_ERROR_WAIT_TIMEOUT) break;
+			if (hr < 0) return hr;
+			if (updated) gotFreshDesktop = true;
+		}
+
+		if (!gotFreshDesktop)
+		{
+			int hr = AcquireOnce(slot, 8, out bool updated);
+			if (hr < 0 && hr != DXGI_ERROR_WAIT_TIMEOUT) return hr;
+			if (updated)
+			{
+				int tail = AcquireOnce(slot, 0, out _);
+				if (tail < 0 && tail != DXGI_ERROR_WAIT_TIMEOUT) return tail;
+			}
+		}
+
+		return 0;
 	}
 
-	private static int AcquireOnce(DuplSlot slot, uint timeoutMs)
+	private static int AcquireOnce(DuplSlot slot, uint timeoutMs, out bool updatedDesktop)
 	{
+		updatedDesktop = false;
 		DXGI_OUTDUPL_FRAME_INFO info = default;
 		IntPtr desktopRes = IntPtr.Zero;
 		int hr = ((delegate* unmanaged[Stdcall]<IntPtr, uint, DXGI_OUTDUPL_FRAME_INFO*, IntPtr*, int>) (*(IntPtr**) slot.Dupl)[8])(slot.Dupl, timeoutMs, &info, &desktopRes);
@@ -384,6 +412,9 @@ internal static unsafe class HdrDisplay
 
 		try
 		{
+			if (info.LastMouseUpdateTime != 0)
+				slot.HwCursorVisible = info.PointerPosition.Visible != 0;
+
 			// A new duplicator can report just the pointer before it has any desktop pixels.
 			if (info.LastPresentTime == 0 || info.AccumulatedFrames == 0)
 				return 0;
@@ -432,6 +463,7 @@ internal static unsafe class HdrDisplay
 
 				((delegate* unmanaged[Stdcall]<IntPtr, IntPtr, IntPtr, void>) (*(IntPtr**) slot.Context)[47])(slot.Context, slot.Staging, tex);
 				slot.HasCachedFrame = true;
+				updatedDesktop = true;
 				return 0;
 			}
 			finally

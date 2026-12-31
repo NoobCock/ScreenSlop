@@ -191,11 +191,13 @@ public sealed unsafe partial class Shot
 		int capX, int capY, int capW, int capH,
 		byte* dstBgra, int bgraStride,
 		bool keepHdr,
-		out RawBuf? hdrBuf, out int hdrStride, out float refSdrWhite)
+		out RawBuf? hdrBuf, out int hdrStride, out float refSdrWhite,
+		out bool cursorAlreadyBaked)
 	{
 		hdrBuf = null;
 		hdrStride = 0;
 		refSdrWhite = 1.0f;
+		cursorAlreadyBaked = false;
 
 		var mons = HdrDisplay.QueryMonitors();
 		var capRc = new PxRect(capX, capY, capW, capH);
@@ -228,6 +230,10 @@ public sealed unsafe partial class Shot
 			}
 		}
 
+		IntPtr cursorMon = IntPtr.Zero;
+		if (Win32.GetCursorPos(out var curPt))
+			cursorMon = Win32.MonitorFromPoint(curPt, Win32.MONITOR_DEFAULTTONEAREST);
+
 		bool capturedAny = false;
 		foreach (var m in mons)
 		{
@@ -245,10 +251,12 @@ public sealed unsafe partial class Shot
 			if (hdrBuf != null)
 			{
 				byte* dstFp16Sub = hdrBuf.Ptr + (long) dstY * hdrStride + (long) dstX * 8;
-				if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, dstFp16Sub, hdrStride, out float maxNits))
+				if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, dstFp16Sub, hdrStride, out float maxNits, out bool cursorBaked))
 				{
 					HdrColor.ToneMapFp16ToBgra(dstFp16Sub, inter.W, inter.H, hdrStride, dstBgraSub, bgraStride, m.SdrWhiteScRgb, maxNits);
 					capturedAny = true;
+					if (cursorBaked && m.HMon == cursorMon)
+						cursorAlreadyBaked = true;
 				}
 				else
 				{
@@ -259,10 +267,12 @@ public sealed unsafe partial class Shot
 			{
 				int tmpStride = inter.W * 8;
 				using var tmpFp16 = RawBuf.Rent(inter.H * tmpStride);
-				if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, tmpFp16.Ptr, tmpStride, out float maxNits))
+				if (HdrDisplay.TryCaptureMonitorFp16(m.DeviceName, subX, subY, inter.W, inter.H, tmpFp16.Ptr, tmpStride, out float maxNits, out bool cursorBaked))
 				{
 					HdrColor.ToneMapFp16ToBgra(tmpFp16.Ptr, inter.W, inter.H, tmpStride, dstBgraSub, bgraStride, m.SdrWhiteScRgb, maxNits);
 					capturedAny = true;
+					if (cursorBaked && m.HMon == cursorMon)
+						cursorAlreadyBaked = true;
 				}
 			}
 		}
@@ -302,9 +312,9 @@ public sealed unsafe partial class Shot
 
 		bool keepHdr = App.TryInst?.Config.UseHdrSave ?? false;
 		CaptureHdrRegions(globalRc.X, globalRc.Y, w, h, (byte*) dib.Bits, dib.W * 4, keepHdr,
-			out RawBuf? hdrBuf, out int hdrStride, out float hdrSdrWhite);
+			out RawBuf? hdrBuf, out int hdrStride, out float hdrSdrWhite, out bool cursorAlreadyBaked);
 
-		if (includeCursor)
+		if (includeCursor && !cursorAlreadyBaked)
 		{
 			DrawCursorOnDc(dib.Mdc, globalRc.X, globalRc.Y, w, h);
 			if (hdrBuf != null)
@@ -371,10 +381,10 @@ public sealed unsafe partial class Shot
 
 		bool keepHdr = App.TryInst?.Config.UseHdrSave ?? false;
 		CaptureHdrRegions(vx, vy, vw, vh, (byte*) fb.Bits, fb.Stride, keepHdr,
-			out RawBuf? hdrBuf, out int hdrStride, out float hdrSdrWhite);
+			out RawBuf? hdrBuf, out int hdrStride, out float hdrSdrWhite, out bool cursorAlreadyBaked);
 
 		// Draw cursor onto GDI DIB BEFORE in-place 64-bit alpha clamp so XOR cursors never punch 0x00 alpha holes
-		if (includeCursor)
+		if (includeCursor && !cursorAlreadyBaked)
 		{
 			DrawCursorOnDc(fb.Mdc, vx, vy, vw, vh);
 			if (hdrBuf != null)
